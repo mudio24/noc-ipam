@@ -1,0 +1,1044 @@
+export default function ipamApp(initialData) {
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+
+    async function apiRequest(url, method = 'GET', body = null) {
+        const options = {
+            method,
+            headers: {
+                Accept: 'application/json',
+                'X-CSRF-TOKEN': csrfToken,
+            },
+        };
+
+        if (body !== null) {
+            options.headers['Content-Type'] = 'application/json';
+            options.body = JSON.stringify(body);
+        }
+
+        const response = await fetch(url, options);
+        let data = {};
+        try {
+            data = await response.json();
+        } catch (_) {
+            data = {};
+        }
+
+        if (!response.ok) {
+            if (response.status === 401) {
+                window.location.href = '/login';
+            }
+            const firstFieldError = data.errors ? Object.values(data.errors)[0]?.[0] : null;
+            const err = new Error(firstFieldError || data.message || 'Terjadi kesalahan pada server.');
+            err.status = response.status;
+            err.errors = data.errors || {};
+            throw err;
+        }
+
+        return data;
+    }
+
+    return {
+        activeTab: 'ipam',
+        sidebarOpen: false,
+        dataMenuOpen: false,
+        subnets: initialData.subnets || [],
+        authUser: initialData.user || {},
+        permissionCatalog: initialData.permissionCatalog || {},
+        defaultNocPermissions: initialData.defaultNocPermissions || [],
+        lastSaved: initialData.lastSaved || '-',
+
+        // IPAM Filters
+        searchQuery: '',
+        filterCategory: 'ALL',
+        filterNode: 'ALL',
+        showAuditNote: true,
+
+        // Subnet Calculator State
+        calcIp: '172.24.25.0',
+        calcCidr: 24,
+        splitTargetCidr: 30,
+
+        // Drawer State
+        drawerOpen: false,
+        selectedSubnetId: null,
+        drawerStatusFilter: 'ALL',
+        editingHostId: null,
+        hostForm: { ip: '', device: '', iface: '', status: 'Active', note: '' },
+
+        // Modal Subnet State
+        subnetModalOpen: false,
+        editingSubnetId: null,
+        subnetForm: { vlan: '', cidr: '', category: 'Management', node: '', description: '' },
+
+        // Confirmation Dialog State
+        showResetConfirm: false,
+        subnetToDelete: null,
+
+        // User Management State (Admin Only)
+        users: [],
+        usersLoaded: false,
+        usersLoading: false,
+        userSearchQuery: '',
+        userRoleFilter: 'ALL',
+        userModalOpen: false,
+        editingUserId: null,
+        userToDelete: null,
+        userFormError: '',
+        userForm: {
+            name: '',
+            username: '',
+            email: '',
+            role: 'user',
+            is_active: true,
+            password: '',
+            password_confirmation: '',
+            permissions: [],
+        },
+
+        // Change Own Password Modal
+        passwordModalOpen: false,
+        passwordFormError: '',
+        passwordForm: {
+            current_password: '',
+            password: '',
+            password_confirmation: '',
+        },
+
+        // Busy & Toast State
+        saving: false,
+        toast: { show: false, message: '', type: 'info', timer: null },
+
+        init() {
+            if (this.authUser?.is_admin) {
+                this.loadUsers();
+            }
+        },
+
+        can(permission) {
+            if (!this.authUser) return false;
+            if (this.authUser.is_admin) return true;
+            return Array.isArray(this.authUser.permissions) && this.authUser.permissions.includes(permission);
+        },
+
+        touchTimestamp() {
+            const now = new Date();
+            this.lastSaved = now.toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+            });
+        },
+
+        notify(message, type = 'info') {
+            if (this.toast.timer) clearTimeout(this.toast.timer);
+            this.toast = { show: true, message, type, timer: null };
+            this.toast.timer = setTimeout(() => {
+                this.toast.show = false;
+            }, 3500);
+        },
+
+        switchTab(tab) {
+            if (tab === 'calculator' && !this.can('use_calculator')) {
+                this.notify('Anda tidak memiliki izin mengakses Subnet Calculator.', 'warning');
+                return;
+            }
+            if (tab === 'users' && !this.authUser?.is_admin) {
+                this.notify('Hanya Admin yang dapat mengakses Kelola User.', 'warning');
+                return;
+            }
+            this.activeTab = tab;
+            this.sidebarOpen = false;
+            this.dataMenuOpen = false;
+            if (tab === 'users' && !this.usersLoaded) {
+                this.loadUsers();
+            }
+        },
+
+        get activePageMeta() {
+            switch (this.activeTab) {
+                case 'calculator':
+                    return {
+                        title: 'Subnet Calculator & VLSM',
+                        subtitle: 'Hitung blok IPv4, wildcard mask, dan pecah segmen VLSM secara instan',
+                    };
+                case 'users':
+                    return {
+                        title: 'Kelola User & Hak Akses',
+                        subtitle: 'Atur akun Admin (admin) dan operator NOC (user) beserta izin kustomnya',
+                    };
+                default:
+                    return {
+                        title: 'IPAM Inventory',
+                        subtitle: 'Inventaris Alamat IP, VLAN & Segmen Distribusi ISP',
+                    };
+            }
+        },
+
+        get hasActiveIpamFilters() {
+            return (
+                this.searchQuery.trim().length > 0 ||
+                this.filterCategory !== 'ALL' ||
+                this.filterNode !== 'ALL'
+            );
+        },
+
+        resetIpamFilters() {
+            this.searchQuery = '';
+            this.filterCategory = 'ALL';
+            this.filterNode = 'ALL';
+        },
+
+        // =====================================================================
+        // SUBNET CALCULATOR & VLSM HELPER METHODS
+        // =====================================================================
+        get cidrOptions() {
+            const list = [];
+            for (let p = 8; p <= 32; p++) {
+                list.push({ prefix: p, mask: this.intToIp(this.prefixToMaskInt(p)) });
+            }
+            return list;
+        },
+
+        ipToInt(ipStr) {
+            const parts = (ipStr || '').trim().split('.');
+            if (parts.length !== 4) return null;
+            let num = 0;
+            for (let i = 0; i < 4; i++) {
+                if (!/^\d+$/.test(parts[i])) return null;
+                const octet = Number(parts[i]);
+                if (octet < 0 || octet > 255) return null;
+                num = ((num << 8) | octet) >>> 0;
+            }
+            return num >>> 0;
+        },
+
+        intToIp(intVal) {
+            const u = intVal >>> 0;
+            return [(u >>> 24) & 255, (u >>> 16) & 255, (u >>> 8) & 255, u & 255].join('.');
+        },
+
+        prefixToMaskInt(prefix) {
+            if (prefix === 0) return 0;
+            return (0xffffffff << (32 - prefix)) >>> 0;
+        },
+
+        applyCalcPreset(prefix) {
+            this.calcCidr = prefix;
+            if (prefix < 32) {
+                this.splitTargetCidr = Math.min(32, prefix + 2);
+            }
+        },
+
+        get calcResult() {
+            const ipInt = this.ipToInt(this.calcIp);
+            const prefix = Number(this.calcCidr);
+            if (ipInt === null || Number.isNaN(prefix) || prefix < 8 || prefix > 32) {
+                return { valid: false };
+            }
+
+            const maskInt = this.prefixToMaskInt(prefix);
+            const wildcardInt = (~maskInt) >>> 0;
+            const networkInt = (ipInt & maskInt) >>> 0;
+            const broadcastInt = (networkInt | wildcardInt) >>> 0;
+            const totalIps = Math.pow(2, 32 - prefix);
+
+            let firstUsable = '';
+            let lastUsable = '';
+            let usableHosts = 0;
+            let broadcastLabel = this.intToIp(broadcastInt);
+            let rfcNote = 'Standard Subnetting';
+
+            if (prefix === 32) {
+                firstUsable = this.intToIp(networkInt);
+                lastUsable = this.intToIp(networkInt);
+                usableHosts = 1;
+                broadcastLabel = 'N/A (Host /32)';
+                rfcNote = 'Single Host / Loopback (/32)';
+            } else if (prefix === 31) {
+                firstUsable = this.intToIp(networkInt);
+                lastUsable = this.intToIp(broadcastInt);
+                usableHosts = 2;
+                broadcastLabel = 'N/A (RFC 3021)';
+                rfcNote = 'Point-to-Point RFC 3021 (/31)';
+            } else {
+                firstUsable = this.intToIp((networkInt + 1) >>> 0);
+                lastUsable = this.intToIp((broadcastInt - 1) >>> 0);
+                usableHosts = Math.max(0, totalIps - 2);
+                if (prefix === 30) rfcNote = 'Point-to-Point Link (/30)';
+                else if (prefix === 29) rfcNote = 'Transit / Small Pool (/29)';
+            }
+
+            return {
+                valid: true,
+                prefix,
+                networkInt,
+                broadcastInt,
+                network: this.intToIp(networkInt),
+                networkCidr: `${this.intToIp(networkInt)}/${prefix}`,
+                broadcast: broadcastLabel,
+                mask: this.intToIp(maskInt),
+                wildcard: this.intToIp(wildcardInt),
+                firstUsable,
+                lastUsable,
+                totalIps,
+                usableHosts,
+                rfcNote,
+            };
+        },
+
+        get availableSplitPrefixes() {
+            const base = Number(this.calcCidr);
+            const list = [];
+            for (let p = base + 1; p <= 32; p++) {
+                list.push(p);
+            }
+            if (list.length > 0 && !list.includes(this.splitTargetCidr)) {
+                this.splitTargetCidr = list.includes(30) ? 30 : list[0];
+            }
+            return list;
+        },
+
+        get splitMeta() {
+            const base = Number(this.calcCidr);
+            const target = Number(this.splitTargetCidr);
+            if (target <= base || target > 32) return { totalBlocks: 0, truncated: false };
+            const totalBlocks = Math.pow(2, target - base);
+            return {
+                totalBlocks,
+                truncated: totalBlocks > 256,
+            };
+        },
+
+        get splitBlocks() {
+            const res = this.calcResult;
+            if (!res.valid) return [];
+            const base = Number(this.calcCidr);
+            const target = Number(this.splitTargetCidr);
+            if (target <= base || target > 32) return [];
+
+            const totalBlocks = Math.pow(2, target - base);
+            const renderCount = Math.min(totalBlocks, 256);
+            const step = Math.pow(2, 32 - target);
+            const blocks = [];
+
+            for (let i = 0; i < renderCount; i++) {
+                const netInt = (res.networkInt + i * step) >>> 0;
+                const bcastInt = (netInt + step - 1) >>> 0;
+                let range = '';
+                let broadcast = this.intToIp(bcastInt);
+
+                if (target === 32) {
+                    range = `${this.intToIp(netInt)} (Single Host)`;
+                    broadcast = 'N/A';
+                } else if (target === 31) {
+                    range = `${this.intToIp(netInt)} - ${this.intToIp(bcastInt)}`;
+                    broadcast = 'N/A (RFC 3021)';
+                } else {
+                    const first = this.intToIp((netInt + 1) >>> 0);
+                    const last = this.intToIp((bcastInt - 1) >>> 0);
+                    range = `${first} - ${last}`;
+                }
+
+                blocks.push({
+                    index: i + 1,
+                    cidr: `${this.intToIp(netInt)}/${target}`,
+                    prefix: target,
+                    range,
+                    broadcast,
+                });
+            }
+            return blocks;
+        },
+
+        sendCalculatedToIpam() {
+            if (!this.can('manage_subnets')) {
+                this.notify('Anda tidak memiliki izin menambah Subnet.', 'warning');
+                return;
+            }
+            const res = this.calcResult;
+            if (!res.valid) return;
+            const suggestedCategory = res.prefix >= 29 && res.prefix <= 31 ? 'PTP Transport' : 'Management';
+            this.activeTab = 'ipam';
+            this.editingSubnetId = null;
+            this.subnetForm = {
+                vlan: '',
+                cidr: res.networkCidr,
+                category: suggestedCategory,
+                node: '',
+                description: `Usable: ${res.firstUsable} - ${res.lastUsable} | Broadcast: ${res.broadcast}`,
+            };
+            this.subnetModalOpen = true;
+        },
+
+        sendSplitBlockToIpam(block) {
+            if (!this.can('manage_subnets')) {
+                this.notify('Anda tidak memiliki izin menambah Subnet.', 'warning');
+                return;
+            }
+            const suggestedCategory = block.prefix >= 29 && block.prefix <= 31 ? 'PTP Transport' : 'Management';
+            this.activeTab = 'ipam';
+            this.editingSubnetId = null;
+            this.subnetForm = {
+                vlan: '',
+                cidr: block.cidr,
+                category: suggestedCategory,
+                node: '',
+                description: `Alokasi dari ${this.calcResult.networkCidr} | Usable: ${block.range}`,
+            };
+            this.subnetModalOpen = true;
+        },
+
+        // =====================================================================
+        // IPAM COMPUTED & HELPERS
+        // =====================================================================
+        get kpiStats() {
+            let active = 0;
+            let reserved = 0;
+            let free = 0;
+            const deviceSet = new Set();
+
+            this.subnets.forEach((s) => {
+                if (s.node) deviceSet.add(s.node);
+                (s.hosts || []).forEach((h) => {
+                    if (h.status === 'Active') active++;
+                    else if (h.status === 'Reserved') reserved++;
+                    else if (h.status === 'Free') free++;
+                    if (h.device && h.status === 'Active') deviceSet.add(h.device);
+                });
+            });
+
+            return {
+                active,
+                reserved,
+                free,
+                nodesCount: deviceSet.size,
+            };
+        },
+
+        get uniqueNodes() {
+            const nodes = new Set();
+            this.subnets.forEach((s) => {
+                if (s.node) nodes.add(s.node);
+            });
+            return Array.from(nodes);
+        },
+
+        get filteredSubnets() {
+            const q = this.searchQuery.trim().toLowerCase();
+            return this.subnets.filter((s) => {
+                if (this.filterCategory !== 'ALL' && s.category !== this.filterCategory) return false;
+                if (this.filterNode !== 'ALL' && s.node !== this.filterNode) return false;
+                if (!q) return true;
+
+                const inSubnet =
+                    (s.vlan || '').toLowerCase().includes(q) ||
+                    (s.cidr || '').toLowerCase().includes(q) ||
+                    (s.node || '').toLowerCase().includes(q) ||
+                    (s.category || '').toLowerCase().includes(q) ||
+                    (s.description || '').toLowerCase().includes(q);
+
+                const inHosts = (s.hosts || []).some(
+                    (h) =>
+                        (h.ip || '').toLowerCase().includes(q) ||
+                        (h.device || '').toLowerCase().includes(q) ||
+                        (h.iface || '').toLowerCase().includes(q) ||
+                        (h.note || '').toLowerCase().includes(q)
+                );
+
+                return inSubnet || inHosts;
+            });
+        },
+
+        get matchingHosts() {
+            const q = this.searchQuery.trim().toLowerCase();
+            if (!q) return [];
+            const results = [];
+            this.subnets.forEach((subnet) => {
+                (subnet.hosts || []).forEach((host) => {
+                    const match =
+                        (host.ip || '').toLowerCase().includes(q) ||
+                        (host.device || '').toLowerCase().includes(q) ||
+                        (host.iface || '').toLowerCase().includes(q) ||
+                        (host.note || '').toLowerCase().includes(q);
+                    if (match) {
+                        results.push({ subnet, host });
+                    }
+                });
+            });
+            return results;
+        },
+
+        get selectedSubnet() {
+            return this.subnets.find((s) => s.id === this.selectedSubnetId) || null;
+        },
+
+        get filteredDrawerHosts() {
+            if (!this.selectedSubnet) return [];
+            if (this.drawerStatusFilter === 'ALL') return this.selectedSubnet.hosts || [];
+            return (this.selectedSubnet.hosts || []).filter((h) => h.status === this.drawerStatusFilter);
+        },
+
+        getSubnetStats(subnet) {
+            const hosts = subnet.hosts || [];
+            const active = hosts.filter((h) => h.status === 'Active').length;
+            const match = (subnet.cidr || '').match(/\/(\d{1,2})$/);
+            if (match) {
+                const prefix = parseInt(match[1], 10);
+                if (prefix >= 8 && prefix <= 30) {
+                    const usable = Math.pow(2, 32 - prefix) - 2;
+                    const pct = usable > 0 ? Math.min(100, Math.round((active / usable) * 100)) : 0;
+                    return {
+                        active,
+                        usable,
+                        capacityLabel: `/ ${usable} usable`,
+                        percent: pct,
+                    };
+                }
+            }
+            return {
+                active,
+                usable: null,
+                capacityLabel: `${hosts.length} entry`,
+                percent: hosts.length > 0 ? Math.min(100, Math.round((active / hosts.length) * 100)) : 0,
+            };
+        },
+
+        categoryBadgeClass(category) {
+            switch (category) {
+                case 'Management':
+                    return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+                case 'PTP Transport':
+                    return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
+                case 'PPPoE':
+                    return 'bg-purple-500/15 text-purple-300 border-purple-500/30';
+                case 'Local/Lab':
+                    return 'bg-teal-500/15 text-teal-300 border-teal-500/30';
+                default:
+                    return 'bg-slate-700/40 text-slate-300 border-slate-600/40';
+            }
+        },
+
+        statusBadgeClass(status) {
+            switch (status) {
+                case 'Active':
+                    return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25';
+                case 'Reserved':
+                    return 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25';
+                default:
+                    return 'bg-slate-700/50 text-slate-300 border-slate-600/50 hover:bg-slate-700';
+            }
+        },
+
+        // =====================================================================
+        // DRAWER & HOST CRUD (MySQL API)
+        // =====================================================================
+        openSubnetDrawer(subnetId) {
+            this.selectedSubnetId = subnetId;
+            this.drawerStatusFilter = 'ALL';
+            this.resetHostForm();
+            this.drawerOpen = true;
+        },
+
+        closeDrawer() {
+            this.drawerOpen = false;
+            this.editingHostId = null;
+        },
+
+        resetHostForm() {
+            this.editingHostId = null;
+            this.hostForm = { ip: '', device: '', iface: '', status: 'Active', note: '' };
+        },
+
+        editHost(host) {
+            if (!this.can('manage_hosts')) return;
+            this.editingHostId = host.id;
+            this.hostForm = { ...host };
+        },
+
+        async saveHost() {
+            if (!this.selectedSubnet || !this.can('manage_hosts') || this.saving) return;
+            const ipTrim = this.hostForm.ip.trim();
+            const devTrim = this.hostForm.device.trim();
+            if (!ipTrim || !devTrim) return;
+
+            this.saving = true;
+            try {
+                const payload = {
+                    ip: ipTrim,
+                    device: devTrim,
+                    iface: (this.hostForm.iface || '').trim(),
+                    status: this.hostForm.status,
+                    note: (this.hostForm.note || '').trim(),
+                };
+
+                if (this.editingHostId) {
+                    const data = await apiRequest(`/api/hosts/${this.editingHostId}`, 'PUT', payload);
+                    const idx = this.selectedSubnet.hosts.findIndex((h) => h.id === this.editingHostId);
+                    if (idx !== -1) {
+                        this.selectedSubnet.hosts[idx] = data.host;
+                    }
+                    this.notify(data.message || `IP ${ipTrim} diperbarui`, 'success');
+                } else {
+                    const data = await apiRequest(`/api/subnets/${this.selectedSubnet.id}/hosts`, 'POST', payload);
+                    this.selectedSubnet.hosts.push(data.host);
+                    this.notify(data.message || `IP ${ipTrim} ditambahkan`, 'success');
+                }
+                this.touchTimestamp();
+                this.resetHostForm();
+            } catch (err) {
+                this.notify(err.message, 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        async deleteHost(hostId) {
+            if (!this.selectedSubnet || !this.can('manage_hosts') || this.saving) return;
+            this.saving = true;
+            try {
+                const data = await apiRequest(`/api/hosts/${hostId}`, 'DELETE');
+                this.selectedSubnet.hosts = this.selectedSubnet.hosts.filter((h) => h.id !== hostId);
+                if (this.editingHostId === hostId) this.resetHostForm();
+                this.touchTimestamp();
+                this.notify(data.message || 'Entri IP dihapus', 'warning');
+            } catch (err) {
+                this.notify(err.message, 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        async cycleHostStatus(host) {
+            if (!this.can('manage_hosts') || this.saving) return;
+            try {
+                const data = await apiRequest(`/api/hosts/${host.id}/cycle-status`, 'PATCH');
+                host.status = data.host.status;
+                this.touchTimestamp();
+                this.notify(data.message || `Status ${host.ip} diubah ke ${host.status}`, 'info');
+            } catch (err) {
+                this.notify(err.message, 'error');
+            }
+        },
+
+        // =====================================================================
+        // SUBNET CRUD (MySQL API)
+        // =====================================================================
+        openSubnetModal(subnet = null) {
+            if (!this.can('manage_subnets')) {
+                this.notify('Anda tidak memiliki izin mengelola Subnet.', 'warning');
+                return;
+            }
+            if (subnet) {
+                this.editingSubnetId = subnet.id;
+                this.subnetForm = {
+                    vlan: subnet.vlan,
+                    cidr: subnet.cidr,
+                    category: subnet.category,
+                    node: subnet.node,
+                    description: subnet.description || '',
+                };
+            } else {
+                this.editingSubnetId = null;
+                this.subnetForm = { vlan: '', cidr: '', category: 'PTP Transport', node: '', description: '' };
+            }
+            this.subnetModalOpen = true;
+        },
+
+        async saveSubnet() {
+            if (!this.can('manage_subnets') || this.saving) return;
+            const vlanTrim = this.subnetForm.vlan.trim();
+            const cidrTrim = this.subnetForm.cidr.trim();
+            const nodeTrim = this.subnetForm.node.trim();
+            if (!vlanTrim || !cidrTrim || !nodeTrim) return;
+
+            this.saving = true;
+            try {
+                const payload = {
+                    vlan: vlanTrim,
+                    cidr: cidrTrim,
+                    category: this.subnetForm.category,
+                    node: nodeTrim,
+                    description: (this.subnetForm.description || '').trim(),
+                };
+
+                if (this.editingSubnetId) {
+                    const data = await apiRequest(`/api/subnets/${this.editingSubnetId}`, 'PUT', payload);
+                    const idx = this.subnets.findIndex((s) => s.id === this.editingSubnetId);
+                    if (idx !== -1) {
+                        this.subnets[idx] = data.subnet;
+                    }
+                    this.notify(data.message || `Subnet ${vlanTrim} diperbarui`, 'success');
+                } else {
+                    const data = await apiRequest('/api/subnets', 'POST', payload);
+                    this.subnets.push(data.subnet);
+                    this.notify(data.message || `Subnet ${vlanTrim} ditambahkan`, 'success');
+                }
+                this.touchTimestamp();
+                this.subnetModalOpen = false;
+            } catch (err) {
+                this.notify(err.message, 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        confirmDeleteSubnet(subnet) {
+            if (!this.can('manage_subnets')) return;
+            this.subnetToDelete = subnet;
+        },
+
+        async executeDeleteSubnet() {
+            if (!this.subnetToDelete || !this.can('manage_subnets') || this.saving) return;
+            const targetId = this.subnetToDelete.id;
+            const deletedName = this.subnetToDelete.vlan;
+
+            this.saving = true;
+            try {
+                const data = await apiRequest(`/api/subnets/${targetId}`, 'DELETE');
+                if (this.selectedSubnetId === targetId) {
+                    this.closeDrawer();
+                }
+                this.subnets = this.subnets.filter((s) => s.id !== targetId);
+                this.subnetToDelete = null;
+                this.touchTimestamp();
+                this.notify(data.message || `Subnet ${deletedName} telah dihapus`, 'warning');
+            } catch (err) {
+                this.notify(err.message, 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        async resetToDefault() {
+            if (!this.can('reset_default') || this.saving) return;
+            this.saving = true;
+            try {
+                const data = await apiRequest('/api/ipam/reset-default', 'POST');
+                this.subnets = data.subnets;
+                this.lastSaved = data.lastSaved || this.lastSaved;
+                this.showResetConfirm = false;
+                this.closeDrawer();
+                this.notify(data.message || 'Data dikembalikan ke topologi awal ISP', 'info');
+            } catch (err) {
+                this.notify(err.message, 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        // =====================================================================
+        // CLIPBOARD & EXPORT / IMPORT
+        // =====================================================================
+        copyToClipboard(text) {
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard
+                    .writeText(text)
+                    .then(() => this.notify(`Disalin: ${text}`, 'success'))
+                    .catch(() => this.fallbackCopy(text));
+                return;
+            }
+            this.fallbackCopy(text);
+        },
+
+        fallbackCopy(text) {
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                this.notify(`Disalin: ${text}`, 'success');
+            } catch (_) {
+                this.notify('Gagal menyalin teks', 'error');
+            }
+            document.body.removeChild(textarea);
+        },
+
+        exportJSON() {
+            if (!this.can('import_export')) return;
+            const dataStr = JSON.stringify(this.subnets, null, 2);
+            const blob = new Blob([dataStr], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const dateTag = new Date().toISOString().slice(0, 10);
+            a.href = url;
+            a.download = `noc-ipam-backup-${dateTag}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            this.notify('Backup JSON berhasil diunduh', 'success');
+        },
+
+        importJSON(event) {
+            if (!this.can('import_export')) return;
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                try {
+                    const imported = JSON.parse(e.target.result);
+                    if (Array.isArray(imported) && imported.length > 0 && imported[0].vlan) {
+                        const data = await apiRequest('/api/ipam/import', 'POST', { subnets: imported });
+                        this.subnets = data.subnets;
+                        this.lastSaved = data.lastSaved || this.lastSaved;
+                        this.closeDrawer();
+                        this.notify(data.message || `Berhasil import ${imported.length} subnet dari JSON`, 'success');
+                    } else {
+                        this.notify('Format file JSON IPAM tidak valid', 'error');
+                    }
+                } catch (err) {
+                    this.notify(err.message || 'Gagal membaca atau mengimport file JSON', 'error');
+                }
+                event.target.value = '';
+            };
+            reader.readAsText(file);
+        },
+
+        exportCSV() {
+            if (!this.can('import_export')) return;
+            const headers = ['VLAN', 'CIDR', 'Kategori', 'Node_POP', 'IP_Address', 'Perangkat', 'Interface', 'Status', 'Catatan_NOC'];
+            const rows = [headers.join(',')];
+
+            this.subnets.forEach((s) => {
+                if (!s.hosts || s.hosts.length === 0) {
+                    rows.push(
+                        [
+                            this.csvEscape(s.vlan),
+                            this.csvEscape(s.cidr),
+                            this.csvEscape(s.category),
+                            this.csvEscape(s.node),
+                            '',
+                            '',
+                            '',
+                            '',
+                            this.csvEscape(s.description),
+                        ].join(',')
+                    );
+                } else {
+                    s.hosts.forEach((h) => {
+                        rows.push(
+                            [
+                                this.csvEscape(s.vlan),
+                                this.csvEscape(s.cidr),
+                                this.csvEscape(s.category),
+                                this.csvEscape(s.node),
+                                this.csvEscape(h.ip),
+                                this.csvEscape(h.device),
+                                this.csvEscape(h.iface),
+                                this.csvEscape(h.status),
+                                this.csvEscape(h.note),
+                            ].join(',')
+                        );
+                    });
+                }
+            });
+
+            const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const dateTag = new Date().toISOString().slice(0, 10);
+            a.href = url;
+            a.download = `noc-ipam-export-${dateTag}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+            this.notify('Laporan CSV berhasil diunduh', 'success');
+        },
+
+        csvEscape(val) {
+            const str = String(val ?? '');
+            if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+                return `"${str.replace(/"/g, '""')}"`;
+            }
+            return str;
+        },
+
+        // =====================================================================
+        // USER MANAGEMENT (ADMIN ONLY)
+        // =====================================================================
+        get filteredUsers() {
+            const q = this.userSearchQuery.trim().toLowerCase();
+            return this.users.filter((u) => {
+                if (this.userRoleFilter !== 'ALL' && u.role !== this.userRoleFilter) return false;
+                if (!q) return true;
+                return (
+                    (u.name || '').toLowerCase().includes(q) ||
+                    (u.username || '').toLowerCase().includes(q) ||
+                    (u.email || '').toLowerCase().includes(q)
+                );
+            });
+        },
+
+        get userStats() {
+            return {
+                total: this.users.length,
+                admins: this.users.filter((u) => u.role === 'admin').length,
+                nocs: this.users.filter((u) => u.role === 'user').length,
+                inactive: this.users.filter((u) => !u.is_active).length,
+            };
+        },
+
+        async loadUsers() {
+            if (!this.authUser?.is_admin) return;
+            this.usersLoading = true;
+            try {
+                const data = await apiRequest('/api/users', 'GET');
+                this.users = data.users || [];
+                this.usersLoaded = true;
+            } catch (err) {
+                this.notify(err.message, 'error');
+            } finally {
+                this.usersLoading = false;
+            }
+        },
+
+        openUserModal(user = null) {
+            if (!this.authUser?.is_admin) return;
+            this.userFormError = '';
+            if (user) {
+                this.editingUserId = user.id;
+                this.userForm = {
+                    name: user.name,
+                    username: user.username,
+                    email: user.email,
+                    role: user.role,
+                    is_active: Boolean(user.is_active),
+                    password: '',
+                    password_confirmation: '',
+                    permissions: Array.isArray(user.permissions) ? [...user.permissions] : [...this.defaultNocPermissions],
+                };
+            } else {
+                this.editingUserId = null;
+                this.userForm = {
+                    name: '',
+                    username: '',
+                    email: '',
+                    role: 'user',
+                    is_active: true,
+                    password: '',
+                    password_confirmation: '',
+                    permissions: [...this.defaultNocPermissions],
+                };
+            }
+            this.userModalOpen = true;
+        },
+
+        applyPermissionPreset(preset) {
+            if (preset === 'standard') {
+                this.userForm.permissions = [...this.defaultNocPermissions];
+            } else if (preset === 'full') {
+                this.userForm.permissions = Object.keys(this.permissionCatalog);
+            } else if (preset === 'readonly') {
+                this.userForm.permissions = [];
+            }
+        },
+
+        permissionShortLabel(key) {
+            switch (key) {
+                case 'manage_subnets':
+                    return 'Kelola Subnet';
+                case 'manage_hosts':
+                    return 'Kelola IP Host';
+                case 'use_calculator':
+                    return 'Calculator';
+                case 'import_export':
+                    return 'Import/Export';
+                case 'reset_default':
+                    return 'Reset Default';
+                default:
+                    return key;
+            }
+        },
+
+        async saveUser() {
+            if (!this.authUser?.is_admin || this.saving) return;
+            this.userFormError = '';
+            this.saving = true;
+
+            try {
+                const payload = {
+                    name: this.userForm.name.trim(),
+                    username: this.userForm.username.trim(),
+                    email: this.userForm.email.trim(),
+                    role: this.userForm.role,
+                    is_active: Boolean(this.userForm.is_active),
+                    permissions: this.userForm.role === 'admin' ? [] : [...this.userForm.permissions],
+                };
+
+                if (this.userForm.password) {
+                    payload.password = this.userForm.password;
+                    payload.password_confirmation = this.userForm.password_confirmation;
+                }
+
+                if (this.editingUserId) {
+                    const data = await apiRequest(`/api/users/${this.editingUserId}`, 'PUT', payload);
+                    const idx = this.users.findIndex((u) => u.id === this.editingUserId);
+                    if (idx !== -1) {
+                        this.users[idx] = data.user;
+                    }
+                    if (data.user.id === this.authUser.id) {
+                        this.authUser.name = data.user.name;
+                        this.authUser.username = data.user.username;
+                        this.authUser.email = data.user.email;
+                    }
+                    this.notify(data.message || 'User diperbarui', 'success');
+                } else {
+                    const data = await apiRequest('/api/users', 'POST', payload);
+                    this.users.push(data.user);
+                    this.notify(data.message || 'User berhasil dibuat', 'success');
+                }
+
+                this.userModalOpen = false;
+            } catch (err) {
+                this.userFormError = err.message;
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        confirmDeleteUser(user) {
+            if (!this.authUser?.is_admin || user.id === this.authUser.id) return;
+            this.userToDelete = user;
+        },
+
+        async executeDeleteUser() {
+            if (!this.userToDelete || !this.authUser?.is_admin || this.saving) return;
+            const targetId = this.userToDelete.id;
+            this.saving = true;
+            try {
+                const data = await apiRequest(`/api/users/${targetId}`, 'DELETE');
+                this.users = this.users.filter((u) => u.id !== targetId);
+                this.userToDelete = null;
+                this.notify(data.message || 'User telah dihapus', 'warning');
+            } catch (err) {
+                this.notify(err.message, 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        // =====================================================================
+        // OWN PASSWORD CHANGE
+        // =====================================================================
+        openPasswordModal() {
+            this.passwordFormError = '';
+            this.passwordForm = { current_password: '', password: '', password_confirmation: '' };
+            this.passwordModalOpen = true;
+        },
+
+        async saveOwnPassword() {
+            if (this.saving) return;
+            this.passwordFormError = '';
+            this.saving = true;
+            try {
+                const data = await apiRequest('/api/profile/password', 'PUT', this.passwordForm);
+                this.passwordModalOpen = false;
+                this.notify(data.message || 'Password berhasil diperbarui', 'success');
+            } catch (err) {
+                this.passwordFormError = err.message;
+            } finally {
+                this.saving = false;
+            }
+        },
+    };
+}
