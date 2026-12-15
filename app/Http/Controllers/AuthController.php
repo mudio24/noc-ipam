@@ -50,6 +50,18 @@ class AuthController extends Controller
                 ->withErrors(['login' => 'Akun Anda sedang dinonaktifkan oleh Administrator.']);
         }
 
+        if ($user->isExpired()) {
+            return back()
+                ->withInput($request->only('login', 'remember'))
+                ->withErrors(['login' => 'Masa berlaku akun Anda telah berakhir. Hubungi Administrator.']);
+        }
+
+        if (! $user->isIpAllowed($request->ip())) {
+            return back()
+                ->withInput($request->only('login', 'remember'))
+                ->withErrors(['login' => "Akses ditolak: IP Anda ({$request->ip()}) tidak diizinkan untuk akun ini."]);
+        }
+
         Auth::login($user, $request->boolean('remember'));
         $request->session()->regenerate();
 
@@ -88,10 +100,14 @@ class AuthController extends Controller
             ], 422);
         }
 
-        $user->update(['password' => $validated['password']]);
+        $user->update([
+            'password' => $validated['password'],
+            'must_change_password' => false,
+        ]);
 
         return response()->json([
             'message' => 'Password berhasil diperbarui.',
+            'must_change_password' => false,
         ]);
     }
 }

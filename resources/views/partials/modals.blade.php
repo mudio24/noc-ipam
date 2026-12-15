@@ -2,7 +2,6 @@
   <!-- DRAWER: DETAIL ALOKASI IP PER SUBNET                                  -->
   <!-- ===================================================================== -->
   <div x-show="drawerOpen" x-cloak class="fixed inset-0 z-40 overflow-hidden" aria-labelledby="drawer-title" role="dialog" aria-modal="true">
-    <!-- Backdrop -->
     <div x-show="drawerOpen"
          x-transition:enter="transition-opacity ease-out duration-200"
          x-transition:enter-start="opacity-0"
@@ -13,7 +12,6 @@
          @click="closeDrawer()"
          class="fixed inset-0 bg-black/70 backdrop-blur-sm"></div>
 
-    <!-- Drawer Panel -->
     <div class="fixed inset-y-0 right-0 max-w-full flex pl-10">
       <div x-show="drawerOpen"
            x-transition:enter="transform transition ease-out duration-250"
@@ -46,11 +44,12 @@
               </button>
             </div>
 
-            <!-- Drawer Body: Form Tambah/Edit IP + Tabel Host -->
+            <!-- Drawer Body -->
             <div class="flex-1 overflow-y-auto p-6 space-y-6">
 
-              <!-- Form Tambah / Edit Host IP (Jika punya izin manage_hosts) -->
-              <div x-show="can('manage_hosts')" class="rounded-2xl bg-noc-bg border border-noc-border p-4 space-y-3">
+              <!-- Form Tambah / Edit Host IP -->
+              <div x-show="(editingHostId && can('hosts.update')) || (!editingHostId && can('hosts.create'))"
+                   class="rounded-2xl bg-noc-bg border border-noc-border p-4 space-y-3">
                 <div class="flex items-center justify-between">
                   <h4 class="text-xs font-semibold uppercase tracking-wider text-sky-400"
                       x-text="editingHostId ? 'Edit Alokasi IP Host' : '+ Tambah Alokasi IP Host Baru'"></h4>
@@ -98,13 +97,18 @@
                 </form>
               </div>
 
-              <!-- Read-only info banner jika user tidak punya izin manage_hosts -->
-              <div x-show="!can('manage_hosts')" class="rounded-xl bg-noc-bg border border-noc-border px-4 py-3 text-xs text-slate-400">
+              <!-- Read-only info banner -->
+              <div x-show="!can('hosts.view')" class="rounded-xl bg-amber-950/30 border border-amber-500/30 px-4 py-3 text-xs text-amber-200">
+                Akun Anda tidak memiliki izin <span class="font-mono">hosts.view</span> untuk melihat daftar IP host.
+              </div>
+
+              <div x-show="can('hosts.view') && !can('hosts.create') && !can('hosts.update') && !can('hosts.delete') && !can('hosts.cycle_status')"
+                   class="rounded-xl bg-noc-bg border border-noc-border px-4 py-3 text-xs text-slate-400">
                 Mode <span class="text-slate-200 font-medium">Read-Only</span>: Anda dapat melihat dan menyalin IP host, tetapi tidak memiliki izin mengubah data host.
               </div>
 
-              <!-- Filter Status di dalam Drawer -->
-              <div class="flex flex-wrap items-center justify-between gap-2">
+              <!-- Filter Status -->
+              <div x-show="can('hosts.view')" class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-1.5">
                   <button @click="drawerStatusFilter = 'ALL'"
                           class="px-3 py-1 rounded-lg text-xs font-medium transition"
@@ -127,11 +131,11 @@
                     Free (<span x-text="selectedSubnet.hosts.filter(h => h.status === 'Free').length"></span>)
                   </button>
                 </div>
-                <span x-show="can('manage_hosts')" class="text-[11px] text-slate-400">Klik badge status untuk rotasi cepat</span>
+                <span x-show="can('hosts.cycle_status')" class="text-[11px] text-slate-400">Klik badge status untuk rotasi cepat</span>
               </div>
 
               <!-- Tabel Alokasi IP Host -->
-              <div class="rounded-2xl border border-noc-border overflow-hidden">
+              <div x-show="can('hosts.view')" class="rounded-2xl border border-noc-border overflow-hidden">
                 <div class="overflow-x-auto">
                   <table class="w-full text-left border-collapse">
                     <thead>
@@ -140,7 +144,7 @@
                         <th class="py-3 px-3.5">Perangkat &amp; Interface</th>
                         <th class="py-3 px-3.5">Status</th>
                         <th class="py-3 px-3.5">Catatan NOC</th>
-                        <th x-show="can('manage_hosts')" class="py-3 px-3.5 text-right">Aksi</th>
+                        <th x-show="can('hosts.update') || can('hosts.delete')" class="py-3 px-3.5 text-right">Aksi</th>
                       </tr>
                     </thead>
                     <tbody class="divide-y divide-noc-border text-xs">
@@ -162,9 +166,9 @@
                           </td>
 
                           <td class="py-3 px-3.5 whitespace-nowrap">
-                            <button @click="can('manage_hosts') && cycleHostStatus(host)"
-                                    :disabled="!can('manage_hosts')"
-                                    :title="can('manage_hosts') ? 'Klik untuk ganti status' : host.status"
+                            <button @click="can('hosts.cycle_status') && cycleHostStatus(host)"
+                                    :disabled="!can('hosts.cycle_status')"
+                                    :title="can('hosts.cycle_status') ? 'Klik untuk ganti status' : host.status"
                                     class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition disabled:cursor-default"
                                     :class="statusBadgeClass(host.status)">
                               <span class="w-1.5 h-1.5 rounded-full"
@@ -181,13 +185,13 @@
                             <span x-text="host.note || '-'"></span>
                           </td>
 
-                          <td x-show="can('manage_hosts')" class="py-3 px-3.5 whitespace-nowrap text-right">
+                          <td x-show="can('hosts.update') || can('hosts.delete')" class="py-3 px-3.5 whitespace-nowrap text-right">
                             <div class="inline-flex items-center gap-1">
-                              <button @click="editHost(host)" title="Edit Host"
+                              <button x-show="can('hosts.update')" @click="editHost(host)" title="Edit Host"
                                       class="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white transition">
                                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
                               </button>
-                              <button @click="deleteHost(host.id)" title="Hapus Host"
+                              <button x-show="can('hosts.delete')" @click="deleteHost(host.id)" title="Hapus Host"
                                       class="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition">
                                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                               </button>
@@ -197,7 +201,7 @@
                       </template>
 
                       <tr x-show="filteredDrawerHosts.length === 0">
-                        <td :colspan="can('manage_hosts') ? 5 : 4" class="py-8 text-center text-xs text-slate-400">
+                        <td :colspan="(can('hosts.update') || can('hosts.delete')) ? 5 : 4" class="py-8 text-center text-xs text-slate-400">
                           Belum ada data host IP pada filter status ini.
                         </td>
                       </tr>
@@ -279,132 +283,401 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- MODAL: TAMBAH / EDIT USER & KREDENSIAL KUSTOM (ADMIN ONLY)            -->
+  <!-- MODAL: TAMBAH / EDIT USER & KREDENSIAL KUSTOM (3 TAB, ADMIN ONLY)     -->
   <!-- ===================================================================== -->
   <div x-show="userModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div @click="userModalOpen = false" class="fixed inset-0 bg-black/75 backdrop-blur-sm"></div>
-    <div class="relative w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-noc-card border border-noc-border shadow-2xl p-6 space-y-5 z-10">
-      <div class="flex items-center justify-between border-b border-noc-border pb-3">
+    <div class="relative w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl bg-noc-card border border-noc-border shadow-2xl z-10 overflow-hidden">
+
+      <!-- Modal Header -->
+      <div class="px-6 py-4 bg-noc-bg/90 border-b border-noc-border flex items-center justify-between shrink-0">
         <div>
-          <h3 class="text-base font-bold text-white" x-text="editingUserId ? 'Edit User & Kredensial' : 'Tambah User Baru'"></h3>
-          <p class="text-xs text-slate-400 mt-0.5">Atur role (<span class="font-mono">admin</span> / <span class="font-mono">user</span> NOC) dan izin akses secara fleksibel</p>
+          <h3 class="text-base font-bold text-white" x-text="editingUserId ? 'Edit User & Kredensial Kustom' : 'Tambah User Baru'"></h3>
+          <p class="text-xs text-slate-400 mt-0.5">Konfigurasi identitas, matriks izin granular, ruang lingkup POP/VLAN &amp; keamanan login</p>
         </div>
-        <button @click="userModalOpen = false" class="text-slate-400 hover:text-white p-1 rounded-lg">
+        <button @click="userModalOpen = false" class="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800">
           <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
 
-      <div x-show="userFormError" x-cloak class="p-3 rounded-xl bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200" x-text="userFormError"></div>
+      <!-- Modal Tab Switcher -->
+      <div class="px-6 pt-3 pb-0 bg-noc-bg/50 border-b border-noc-border flex items-center gap-1 shrink-0">
+        <button type="button" @click="userModalTab = 'account'"
+                class="px-3.5 py-2 text-xs font-semibold rounded-t-xl border-b-2 transition"
+                :class="userModalTab === 'account' ? 'border-sky-400 text-sky-300 bg-noc-card' : 'border-transparent text-slate-400 hover:text-white'">
+          1. Akun &amp; Keamanan
+        </button>
+        <button type="button" x-show="userForm.role === 'user'" @click="userModalTab = 'permissions'"
+                class="px-3.5 py-2 text-xs font-semibold rounded-t-xl border-b-2 transition flex items-center gap-1.5"
+                :class="userModalTab === 'permissions' ? 'border-sky-400 text-sky-300 bg-noc-card' : 'border-transparent text-slate-400 hover:text-white'">
+          2. Matriks Hak Akses
+          <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-sky-300" x-text="userForm.permissions.length"></span>
+        </button>
+        <button type="button" x-show="userForm.role === 'user'" @click="userModalTab = 'scope'"
+                class="px-3.5 py-2 text-xs font-semibold rounded-t-xl border-b-2 transition flex items-center gap-1.5"
+                :class="userModalTab === 'scope' ? 'border-purple-400 text-purple-300 bg-noc-card' : 'border-transparent text-slate-400 hover:text-white'">
+          3. Ruang Lingkup (Scope)
+          <span class="px-1.5 py-0.5 rounded text-[10px] font-mono"
+                :class="userForm.scope_mode === 'restricted' ? 'bg-purple-500/20 text-purple-300' : 'bg-slate-800 text-slate-400'"
+                x-text="userForm.scope_mode === 'restricted' ? 'Terbatas' : 'Semua'"></span>
+        </button>
+      </div>
 
-      <form @submit.prevent="saveUser()" class="space-y-4">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-slate-300 mb-1">Nama Lengkap *</label>
-            <input type="text" x-model="userForm.name" required placeholder="mis. Budi (NOC Shift 1)"
-                   class="w-full px-3.5 py-2.5 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-300 mb-1">Username *</label>
-            <input type="text" x-model="userForm.username" required placeholder="mis. noc_budi"
-                   class="w-full px-3.5 py-2.5 rounded-xl bg-noc-bg border border-noc-border font-mono text-sm text-white focus:outline-none focus:border-sky-500" />
-          </div>
-        </div>
+      <!-- Modal Form Body -->
+      <form @submit.prevent="saveUser()" class="flex-1 flex flex-col overflow-hidden">
+        <div class="flex-1 overflow-y-auto p-6 space-y-4">
+          <div x-show="userFormError" x-cloak class="p-3 rounded-xl bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200" x-text="userFormError"></div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-slate-300 mb-1">Email *</label>
-            <input type="email" x-model="userForm.email" required placeholder="noc_budi@noc-ipam.local"
-                   class="w-full px-3.5 py-2.5 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-300 mb-1">Role *</label>
-            <select x-model="userForm.role"
-                    class="w-full px-3.5 py-2.5 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500">
-              <option value="user">NOC (user)</option>
-              <option value="admin">Admin (admin)</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-slate-300 mb-1">
-              <span x-text="editingUserId ? 'Password Baru (opsional)' : 'Password *'"></span>
-            </label>
-            <input type="password" x-model="userForm.password" :required="!editingUserId" minlength="6"
-                   placeholder="Minimal 6 karakter"
-                   class="w-full px-3.5 py-2.5 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-300 mb-1">
-              <span x-text="editingUserId ? 'Konfirmasi Password Baru' : 'Konfirmasi Password *'"></span>
-            </label>
-            <input type="password" x-model="userForm.password_confirmation" :required="!editingUserId || userForm.password.length > 0"
-                   placeholder="Ulangi password"
-                   class="w-full px-3.5 py-2.5 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500" />
-          </div>
-        </div>
-
-        <div class="flex items-center justify-between rounded-xl bg-noc-bg border border-noc-border px-4 py-3">
-          <div>
-            <p class="text-xs font-semibold text-white">Status Akun Aktif</p>
-            <p class="text-[11px] text-slate-400">Nonaktifkan jika user sementara tidak diizinkan login</p>
-          </div>
-          <label class="inline-flex items-center cursor-pointer gap-2">
-            <input type="checkbox" x-model="userForm.is_active"
-                   class="w-4 h-4 rounded border-noc-border bg-noc-card text-sky-500 focus:ring-sky-500/30" />
-            <span class="text-xs font-medium" :class="userForm.is_active ? 'text-emerald-400' : 'text-rose-400'"
-                  x-text="userForm.is_active ? 'Aktif' : 'Nonaktif'"></span>
-          </label>
-        </div>
-
-        <!-- Custom Permissions for NOC (user) -->
-        <div x-show="userForm.role === 'user'" class="rounded-2xl bg-noc-bg border border-noc-border p-4 space-y-3">
-          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <div>
-              <p class="text-xs font-semibold uppercase tracking-wider text-sky-400">Kredensial &amp; Hak Akses Kustom (NOC)</p>
-              <p class="text-[11px] text-slate-400">Pilih fitur yang diizinkan untuk akun NOC ini</p>
+          <!-- TAB 1: AKUN & KEAMANAN -->
+          <div x-show="userModalTab === 'account'" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Nama Lengkap *</label>
+                <input type="text" x-model="userForm.name" required placeholder="mis. Budi (NOC Shift 1)"
+                       class="w-full px-3.5 py-2 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Username *</label>
+                <input type="text" x-model="userForm.username" required placeholder="mis. noc_budi"
+                       class="w-full px-3.5 py-2 rounded-xl bg-noc-bg border border-noc-border font-mono text-sm text-white focus:outline-none focus:border-sky-500" />
+              </div>
             </div>
-            <div class="flex flex-wrap gap-1.5">
-              <button type="button" @click="applyPermissionPreset('standard')"
-                      class="px-2 py-1 rounded-lg bg-noc-card hover:bg-slate-800 border border-noc-border text-[11px] text-sky-300">
-                NOC Standar
-              </button>
-              <button type="button" @click="applyPermissionPreset('full')"
-                      class="px-2 py-1 rounded-lg bg-noc-card hover:bg-slate-800 border border-noc-border text-[11px] text-emerald-300">
-                Semua IPAM
-              </button>
-              <button type="button" @click="applyPermissionPreset('readonly')"
-                      class="px-2 py-1 rounded-lg bg-noc-card hover:bg-slate-800 border border-noc-border text-[11px] text-slate-300">
-                Read-Only
-              </button>
-            </div>
-          </div>
 
-          <div class="space-y-2">
-            <template x-for="[key, label] in Object.entries(permissionCatalog)" :key="key">
-              <label class="flex items-center gap-3 p-2.5 rounded-xl bg-noc-card/80 hover:bg-noc-panel border border-noc-border cursor-pointer transition">
-                <input type="checkbox" :value="key" x-model="userForm.permissions"
-                       class="w-4 h-4 rounded border-noc-border bg-noc-bg text-sky-500 focus:ring-sky-500/30" />
-                <span class="text-xs text-slate-200" x-text="label"></span>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Email *</label>
+                <input type="email" x-model="userForm.email" required placeholder="noc_budi@noc-ipam.local"
+                       class="w-full px-3.5 py-2 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Role *</label>
+                <select x-model="userForm.role"
+                        class="w-full px-3.5 py-2 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500">
+                  <option value="user">NOC (user)</option>
+                  <option value="admin">Admin (admin)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">
+                  <span x-text="editingUserId ? 'Password Baru (opsional)' : 'Password *'"></span>
+                </label>
+                <input type="password" x-model="userForm.password" :required="!editingUserId" minlength="6"
+                       placeholder="Minimal 6 karakter"
+                       class="w-full px-3.5 py-2 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">
+                  <span x-text="editingUserId ? 'Konfirmasi Password Baru' : 'Konfirmasi Password *'"></span>
+                </label>
+                <input type="password" x-model="userForm.password_confirmation" :required="!editingUserId || userForm.password.length > 0"
+                       placeholder="Ulangi password"
+                       class="w-full px-3.5 py-2 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500" />
+              </div>
+            </div>
+
+            <!-- Security Toggles -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="flex items-center justify-between rounded-xl bg-noc-bg border border-noc-border px-3.5 py-3 cursor-pointer">
+                <div>
+                  <p class="text-xs font-semibold text-white">Status Akun Aktif</p>
+                  <p class="text-[11px] text-slate-400">Izinkan akun ini untuk login</p>
+                </div>
+                <input type="checkbox" x-model="userForm.is_active"
+                       class="w-4 h-4 rounded border-noc-border bg-noc-card text-sky-500 focus:ring-sky-500/30" />
               </label>
+
+              <label class="flex items-center justify-between rounded-xl bg-noc-bg border border-noc-border px-3.5 py-3 cursor-pointer">
+                <div>
+                  <p class="text-xs font-semibold text-white">Wajib Ganti Password</p>
+                  <p class="text-[11px] text-slate-400">Paksa ubah saat login berikutnya</p>
+                </div>
+                <input type="checkbox" x-model="userForm.must_change_password"
+                       class="w-4 h-4 rounded border-noc-border bg-noc-card text-amber-400 focus:ring-amber-400/30" />
+              </label>
+            </div>
+
+            <!-- Extra Credential Policies for NOC -->
+            <div x-show="userForm.role === 'user'" class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Masa Berlaku Akun (Opsional)</label>
+                <input type="datetime-local" x-model="userForm.expires_at"
+                       class="w-full px-3 py-2 rounded-xl bg-noc-bg border border-noc-border font-mono text-xs text-white focus:outline-none focus:border-sky-500" />
+                <p class="text-[11px] text-slate-500 mt-1">Kosongkan untuk akun permanen (tanpa batas waktu)</p>
+              </div>
+
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Whitelist IP / CIDR Login (Opsional)</label>
+                <textarea rows="2" x-model="userForm.allowed_ips_text"
+                          placeholder="192.168.22.0/24&#10;127.0.0.1"
+                          class="w-full px-3 py-2 rounded-xl bg-noc-bg border border-noc-border font-mono text-xs text-white focus:outline-none focus:border-sky-500"></textarea>
+                <p class="text-[11px] text-slate-500 mt-1">1 IP/CIDR per baris. Kosongkan jika bebas dari IP mana saja.</p>
+              </div>
+            </div>
+
+            <div x-show="userForm.role === 'admin'" class="rounded-xl bg-amber-950/30 border border-amber-500/30 p-3.5 text-xs text-amber-200">
+              Role <span class="font-mono font-semibold">Admin (admin)</span> otomatis memiliki seluruh izin IPAM, Calculator, Reset Topologi, dan Kelola User tanpa batasan scope/IP.
+            </div>
+          </div>
+
+          <!-- TAB 2: MATRIKS HAK AKSES -->
+          <div x-show="userModalTab === 'permissions' && userForm.role === 'user'" class="space-y-4">
+            <!-- Template Picker -->
+            <div class="rounded-xl bg-noc-bg border border-noc-border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex-1">
+                <label class="block text-xs font-semibold text-sky-400 mb-1">Terapkan dari Template Kredensial</label>
+                <select x-model="userForm.permission_template_id"
+                        @change="applyTemplateToUserForm($event.target.value)"
+                        class="w-full px-3 py-2 rounded-xl bg-noc-card border border-noc-border text-xs text-white focus:outline-none focus:border-sky-500">
+                  <option value="">-- Kustom Manual (Tanpa Template) --</option>
+                  <template x-for="tpl in templates" :key="tpl.id">
+                    <option :value="String(tpl.id)" x-text="tpl.name + ' (' + (tpl.permissions?.length || 0) + ' izin)'"></option>
+                  </template>
+                </select>
+              </div>
+              <div class="flex items-center gap-1.5 sm:pt-5">
+                <button type="button" @click="selectAllPermissions(userForm, true)"
+                        class="px-2.5 py-1.5 rounded-lg bg-noc-card hover:bg-slate-800 border border-noc-border text-[11px] text-emerald-300">
+                  Pilih Semua
+                </button>
+                <button type="button" @click="selectAllPermissions(userForm, false)"
+                        class="px-2.5 py-1.5 rounded-lg bg-noc-card hover:bg-slate-800 border border-noc-border text-[11px] text-slate-300">
+                  Kosongkan
+                </button>
+              </div>
+            </div>
+
+            <!-- Permission Groups Matrix -->
+            <div class="space-y-3">
+              <template x-for="group in permissionGroups" :key="group.key">
+                <div class="rounded-2xl bg-noc-bg border border-noc-border p-4 space-y-2.5">
+                  <div class="flex items-center justify-between border-b border-noc-border/70 pb-2">
+                    <div>
+                      <p class="text-xs font-bold text-white" x-text="group.label"></p>
+                      <p class="text-[11px] text-slate-400" x-text="group.description"></p>
+                    </div>
+                    <button type="button" @click="togglePermissionGroup(userForm, group)"
+                            class="px-2.5 py-1 rounded-lg bg-noc-card hover:bg-slate-800 border border-noc-border text-[11px] font-medium text-sky-300 transition"
+                            x-text="isGroupFullySelected(userForm, group) ? 'Lepas Semua' : 'Pilih Semua'"></button>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <template x-for="perm in group.permissions" :key="perm.key">
+                      <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-noc-card/80 hover:bg-noc-panel border border-noc-border cursor-pointer transition">
+                        <input type="checkbox" :value="perm.key" x-model="userForm.permissions"
+                               class="mt-0.5 w-4 h-4 rounded border-noc-border bg-noc-bg text-sky-500 focus:ring-sky-500/30" />
+                        <div class="min-w-0">
+                          <p class="text-xs text-slate-200 leading-snug" x-text="perm.label"></p>
+                          <p class="text-[10px] font-mono text-slate-500" x-text="perm.key"></p>
+                        </div>
+                      </label>
+                    </template>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <!-- TAB 3: RUANG LINGKUP (SCOPE ACCESS) -->
+          <div x-show="userModalTab === 'scope' && userForm.role === 'user'" class="space-y-4">
+            <div class="grid grid-cols-2 gap-3">
+              <button type="button" @click="userForm.scope_mode = 'all'"
+                      class="p-3.5 rounded-xl border text-left transition"
+                      :class="userForm.scope_mode === 'all' ? 'bg-sky-500/15 border-sky-500/40 text-white' : 'bg-noc-bg border-noc-border text-slate-400 hover:text-white'">
+                <p class="text-xs font-bold">Semua Segmen</p>
+                <p class="text-[11px] text-slate-400 mt-0.5">Akses seluruh VLAN, POP, &amp; kategori sesuai izin</p>
+              </button>
+              <button type="button" @click="userForm.scope_mode = 'restricted'"
+                      class="p-3.5 rounded-xl border text-left transition"
+                      :class="userForm.scope_mode === 'restricted' ? 'bg-purple-500/15 border-purple-500/40 text-white' : 'bg-noc-bg border-noc-border text-slate-400 hover:text-white'">
+                <p class="text-xs font-bold">Batasi Ruang Lingkup</p>
+                <p class="text-[11px] text-slate-400 mt-0.5">Hanya kategori, Node/POP, atau VLAN tertentu</p>
+              </button>
+            </div>
+
+            <div x-show="userForm.scope_mode === 'restricted'" class="space-y-4">
+              <p class="text-xs text-slate-400 bg-noc-bg border border-noc-border rounded-xl px-3.5 py-2.5">
+                User dapat mengakses subnet yang cocok dengan <span class="text-white font-semibold">salah satu</span> kriteria di bawah (Kategori, Node/POP, atau Subnet spesifik).
+              </p>
+
+              <!-- Categories -->
+              <div class="rounded-xl bg-noc-bg border border-noc-border p-3.5 space-y-2">
+                <p class="text-xs font-semibold text-slate-200">Kategori Segmen</p>
+                <div class="flex flex-wrap gap-2">
+                  <template x-for="cat in (scopeOptions?.categories || [])" :key="cat">
+                    <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-noc-card border border-noc-border text-xs text-slate-200 cursor-pointer hover:border-sky-500/40">
+                      <input type="checkbox" :value="cat" x-model="userForm.access_scopes.categories"
+                             class="w-3.5 h-3.5 rounded border-noc-border bg-noc-bg text-purple-500" />
+                      <span x-text="cat"></span>
+                    </label>
+                  </template>
+                </div>
+              </div>
+
+              <!-- Nodes / POP -->
+              <div class="rounded-xl bg-noc-bg border border-noc-border p-3.5 space-y-2">
+                <p class="text-xs font-semibold text-slate-200">Node / POP Terkait</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto pr-1">
+                  <template x-for="node in (scopeOptions?.nodes || [])" :key="node">
+                    <label class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-noc-card border border-noc-border text-xs text-slate-200 cursor-pointer hover:border-sky-500/40">
+                      <input type="checkbox" :value="node" x-model="userForm.access_scopes.nodes"
+                             class="w-3.5 h-3.5 rounded border-noc-border bg-noc-bg text-purple-500 shrink-0" />
+                      <span class="truncate" x-text="node"></span>
+                    </label>
+                  </template>
+                </div>
+              </div>
+
+              <!-- Specific Subnets -->
+              <div class="rounded-xl bg-noc-bg border border-noc-border p-3.5 space-y-2">
+                <p class="text-xs font-semibold text-slate-200">Subnet / VLAN Spesifik</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
+                  <template x-for="sub in (scopeOptions?.subnets || [])" :key="sub.id">
+                    <label class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-noc-card border border-noc-border text-xs text-slate-200 cursor-pointer hover:border-sky-500/40">
+                      <input type="checkbox" :value="sub.id" x-model.number="userForm.access_scopes.subnet_ids"
+                             class="w-3.5 h-3.5 rounded border-noc-border bg-noc-bg text-purple-500 shrink-0" />
+                      <span class="font-mono text-sky-300 shrink-0" x-text="sub.vlan"></span>
+                      <span class="font-mono text-[11px] text-slate-400 truncate" x-text="sub.cidr"></span>
+                    </label>
+                  </template>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal Footer -->
+        <div class="px-6 py-4 bg-noc-bg/90 border-t border-noc-border flex items-center justify-between gap-2 shrink-0">
+          <div class="text-[11px] text-slate-400">
+            <span x-show="userForm.role === 'user'" x-text="userForm.permissions.length + ' izin dipilih • ' + (userForm.scope_mode === 'restricted' ? 'Scope Terbatas' : 'Semua Segmen')"></span>
+            <span x-show="userForm.role === 'admin'" class="text-amber-300">Otoritas Penuh Admin</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" @click="userModalOpen = false"
+                    class="px-4 py-2 rounded-xl bg-noc-card hover:bg-slate-800 border border-noc-border text-xs font-medium text-slate-300 transition">
+              Batal
+            </button>
+            <button type="submit" :disabled="saving"
+                    class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs transition">
+              <span x-text="editingUserId ? 'Update User' : 'Simpan User'"></span>
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: TAMBAH / EDIT TEMPLATE KREDENSIAL (ADMIN ONLY)                 -->
+  <!-- ===================================================================== -->
+  <div x-show="templateModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div @click="templateModalOpen = false" class="fixed inset-0 bg-black/75 backdrop-blur-sm"></div>
+    <div class="relative w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-noc-card border border-noc-border shadow-2xl z-10 overflow-hidden">
+      <div class="px-6 py-4 bg-noc-bg/90 border-b border-noc-border flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="text-base font-bold text-white" x-text="editingTemplateId ? 'Edit Template Kredensial' : 'Tambah Template Kredensial Baru'"></h3>
+          <p class="text-xs text-slate-400 mt-0.5">Simpan kombinasi hak akses &amp; default scope agar mudah digunakan ulang</p>
+        </div>
+        <button @click="templateModalOpen = false" class="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form @submit.prevent="saveTemplate()" class="flex-1 flex flex-col overflow-hidden">
+        <div class="flex-1 overflow-y-auto p-6 space-y-4">
+          <div x-show="templateFormError" x-cloak class="p-3 rounded-xl bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200" x-text="templateFormError"></div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1">Nama Template *</label>
+              <input type="text" x-model="templateForm.name" required placeholder="mis. Teknisi POP Caswan"
+                     class="w-full px-3.5 py-2 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1">Deskripsi Singkat</label>
+              <input type="text" x-model="templateForm.description" placeholder="Fungsi atau target operator"
+                     class="w-full px-3.5 py-2 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500" />
+            </div>
+          </div>
+
+          <!-- Permissions Matrix -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <p class="text-xs font-semibold uppercase tracking-wider text-sky-400">Matriks Hak Akses Template</p>
+              <div class="flex gap-1.5">
+                <button type="button" @click="selectAllPermissions(templateForm, true)"
+                        class="px-2 py-1 rounded-lg bg-noc-bg border border-noc-border text-[11px] text-emerald-300">Pilih Semua</button>
+                <button type="button" @click="selectAllPermissions(templateForm, false)"
+                        class="px-2 py-1 rounded-lg bg-noc-bg border border-noc-border text-[11px] text-slate-300">Kosongkan</button>
+              </div>
+            </div>
+
+            <template x-for="group in permissionGroups" :key="group.key">
+              <div class="rounded-xl bg-noc-bg border border-noc-border p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <p class="text-xs font-bold text-white" x-text="group.label"></p>
+                  <button type="button" @click="togglePermissionGroup(templateForm, group)"
+                          class="text-[11px] text-sky-300 hover:underline"
+                          x-text="isGroupFullySelected(templateForm, group) ? 'Lepas Semua' : 'Pilih Semua'"></button>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <template x-for="perm in group.permissions" :key="perm.key">
+                    <label class="flex items-center gap-2 p-2 rounded-lg bg-noc-card border border-noc-border text-xs text-slate-200 cursor-pointer">
+                      <input type="checkbox" :value="perm.key" x-model="templateForm.permissions"
+                             class="w-3.5 h-3.5 rounded border-noc-border bg-noc-bg text-sky-500" />
+                      <span x-text="perm.label"></span>
+                    </label>
+                  </template>
+                </div>
+              </div>
             </template>
           </div>
+
+          <!-- Default Scope for Template -->
+          <div class="rounded-xl bg-noc-bg border border-noc-border p-3.5 space-y-3">
+            <div class="flex items-center justify-between">
+              <p class="text-xs font-semibold text-white">Default Ruang Lingkup (Scope)</p>
+              <div class="inline-flex rounded-lg bg-noc-card border border-noc-border p-0.5 text-[11px]">
+                <button type="button" @click="templateForm.scope_mode = 'all'"
+                        class="px-2.5 py-1 rounded-md transition"
+                        :class="templateForm.scope_mode === 'all' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-400'">Semua</button>
+                <button type="button" @click="templateForm.scope_mode = 'restricted'"
+                        class="px-2.5 py-1 rounded-md transition"
+                        :class="templateForm.scope_mode === 'restricted' ? 'bg-purple-500 text-white font-semibold' : 'text-slate-400'">Terbatas</button>
+              </div>
+            </div>
+
+            <div x-show="templateForm.scope_mode === 'restricted'" class="space-y-2.5">
+              <div class="flex flex-wrap gap-1.5">
+                <template x-for="cat in (scopeOptions?.categories || [])" :key="cat">
+                  <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-noc-card border border-noc-border text-xs text-slate-200 cursor-pointer">
+                    <input type="checkbox" :value="cat" x-model="templateForm.access_scopes.categories"
+                           class="w-3.5 h-3.5 rounded border-noc-border bg-noc-bg text-purple-500" />
+                    <span x-text="cat"></span>
+                  </label>
+                </template>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-28 overflow-y-auto">
+                <template x-for="node in (scopeOptions?.nodes || [])" :key="node">
+                  <label class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-noc-card border border-noc-border text-xs text-slate-200 cursor-pointer">
+                    <input type="checkbox" :value="node" x-model="templateForm.access_scopes.nodes"
+                           class="w-3.5 h-3.5 rounded border-noc-border bg-noc-bg text-purple-500 shrink-0" />
+                    <span class="truncate" x-text="node"></span>
+                  </label>
+                </template>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <!-- Admin Notice -->
-        <div x-show="userForm.role === 'admin'" class="rounded-xl bg-amber-950/30 border border-amber-500/30 p-3.5 text-xs text-amber-200">
-          Role <span class="font-mono font-semibold">Admin (admin)</span> otomatis memiliki seluruh hak akses IPAM, Subnet Calculator, Reset Topologi, dan Kelola User.
-        </div>
-
-        <div class="flex items-center justify-end gap-2 pt-2">
-          <button type="button" @click="userModalOpen = false"
-                  class="px-4 py-2 rounded-xl bg-noc-bg hover:bg-slate-800 border border-noc-border text-xs font-medium text-slate-300 transition">
-            Batal
-          </button>
+        <div class="px-6 py-4 bg-noc-bg/90 border-t border-noc-border flex items-center justify-end gap-2 shrink-0">
+          <button type="button" @click="templateModalOpen = false"
+                  class="px-4 py-2 rounded-xl bg-noc-card border border-noc-border text-xs font-medium text-slate-300">Batal</button>
           <button type="submit" :disabled="saving"
-                  class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs transition">
-            <span x-text="editingUserId ? 'Update User' : 'Simpan User'"></span>
+                  class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs">
+            <span x-text="editingTemplateId ? 'Update Template' : 'Simpan Template'"></span>
           </button>
         </div>
       </form>
@@ -412,16 +685,20 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- MODAL: UBAH PASSWORD SENDIRI                                          -->
+  <!-- MODAL: UBAH PASSWORD SENDIRI (SUPPORT WAJIB GANTI PASSWORD)           -->
   <!-- ===================================================================== -->
   <div x-show="passwordModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
-    <div @click="passwordModalOpen = false" class="fixed inset-0 bg-black/75 backdrop-blur-sm"></div>
+    <div @click="closePasswordModal()" class="fixed inset-0 bg-black/75 backdrop-blur-sm"></div>
     <div class="relative w-full max-w-md rounded-2xl bg-noc-card border border-noc-border shadow-2xl p-6 space-y-4 z-10">
       <div class="flex items-center justify-between border-b border-noc-border pb-3">
-        <h3 class="text-base font-bold text-white">Ubah Password Akun</h3>
-        <button @click="passwordModalOpen = false" class="text-slate-400 hover:text-white p-1 rounded-lg">
+        <h3 class="text-base font-bold text-white" x-text="authUser.must_change_password ? 'Wajib Ganti Password' : 'Ubah Password Akun'"></h3>
+        <button x-show="!authUser.must_change_password" @click="closePasswordModal()" class="text-slate-400 hover:text-white p-1 rounded-lg">
           <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
+      </div>
+
+      <div x-show="authUser.must_change_password" class="p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200">
+        Administrator mewajibkan Anda mengganti password terlebih dahulu sebelum melanjutkan penggunaan dashboard.
       </div>
 
       <div x-show="passwordFormError" x-cloak class="p-3 rounded-xl bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200" x-text="passwordFormError"></div>
@@ -443,7 +720,7 @@
                  class="w-full px-3.5 py-2.5 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-sky-500" />
         </div>
         <div class="flex items-center justify-end gap-2 pt-2">
-          <button type="button" @click="passwordModalOpen = false"
+          <button x-show="!authUser.must_change_password" type="button" @click="closePasswordModal()"
                   class="px-4 py-2 rounded-xl bg-noc-bg border border-noc-border text-xs font-medium text-slate-300 hover:text-white">
             Batal
           </button>
@@ -457,7 +734,7 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- MODAL: KONFIRMASI RESET, HAPUS SUBNET & HAPUS USER                    -->
+  <!-- MODAL: KONFIRMASI RESET, HAPUS SUBNET, USER & TEMPLATE                -->
   <!-- ===================================================================== -->
   <div x-show="showResetConfirm" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div @click="showResetConfirm = false" class="fixed inset-0 bg-black/75 backdrop-blur-sm"></div>
@@ -514,6 +791,26 @@
         <button @click="executeDeleteUser()" :disabled="saving"
                 class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-semibold text-xs">
           Hapus User
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div x-show="templateToDelete !== null" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div @click="templateToDelete = null" class="fixed inset-0 bg-black/75 backdrop-blur-sm"></div>
+    <div class="relative w-full max-w-md rounded-2xl bg-noc-card border border-rose-500/30 shadow-2xl p-6 space-y-4 z-10">
+      <h3 class="text-base font-bold text-white">Hapus Template Kredensial?</h3>
+      <p class="text-xs sm:text-sm text-slate-300">
+        Anda akan menghapus template <span class="font-semibold text-rose-300" x-text="templateToDelete?.name"></span>. User yang sudah memakai template ini tetap mempertahankan hak aksesnya saat ini.
+      </p>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button @click="templateToDelete = null"
+                class="px-4 py-2 rounded-xl bg-noc-bg border border-noc-border text-xs font-medium text-slate-300 hover:text-white">
+          Batal
+        </button>
+        <button @click="executeDeleteTemplate()" :disabled="saving"
+                class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-semibold text-xs">
+          Hapus Template
         </button>
       </div>
     </div>

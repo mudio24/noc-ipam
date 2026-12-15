@@ -37,14 +37,34 @@ export default function ipamApp(initialData) {
         return data;
     }
 
+    function emptyScope() {
+        return { categories: [], nodes: [], subnet_ids: [] };
+    }
+
+    function normalizeScopeForForm(scopes) {
+        if (!scopes || typeof scopes !== 'object') {
+            return { mode: 'all', scopes: emptyScope() };
+        }
+        const categories = Array.isArray(scopes.categories) ? [...scopes.categories] : [];
+        const nodes = Array.isArray(scopes.nodes) ? [...scopes.nodes] : [];
+        const subnetIds = Array.isArray(scopes.subnet_ids) ? scopes.subnet_ids.map((id) => Number(id)) : [];
+        const restricted = categories.length > 0 || nodes.length > 0 || subnetIds.length > 0;
+        return {
+            mode: restricted ? 'restricted' : 'all',
+            scopes: { categories, nodes, subnet_ids: subnetIds },
+        };
+    }
+
     return {
         activeTab: 'ipam',
         sidebarOpen: false,
         dataMenuOpen: false,
         subnets: initialData.subnets || [],
         authUser: initialData.user || {},
-        permissionCatalog: initialData.permissionCatalog || {},
+        permissionGroups: initialData.permissionGroups || [],
+        permissionShortLabels: initialData.permissionShortLabels || {},
         defaultNocPermissions: initialData.defaultNocPermissions || [],
+        scopeOptions: initialData.scopeOptions || { categories: [], nodes: [], subnets: [] },
         lastSaved: initialData.lastSaved || '-',
 
         // IPAM Filters
@@ -74,13 +94,15 @@ export default function ipamApp(initialData) {
         showResetConfirm: false,
         subnetToDelete: null,
 
-        // User Management State (Admin Only)
+        // User & Template Management State (Admin Only)
+        userSubTab: 'users',
         users: [],
         usersLoaded: false,
         usersLoading: false,
         userSearchQuery: '',
         userRoleFilter: 'ALL',
         userModalOpen: false,
+        userModalTab: 'account',
         editingUserId: null,
         userToDelete: null,
         userFormError: '',
@@ -89,10 +111,32 @@ export default function ipamApp(initialData) {
             username: '',
             email: '',
             role: 'user',
+            permission_template_id: '',
             is_active: true,
+            expires_at: '',
+            must_change_password: false,
+            allowed_ips_text: '',
             password: '',
             password_confirmation: '',
             permissions: [],
+            scope_mode: 'all',
+            access_scopes: emptyScope(),
+        },
+
+        // Permission Templates State
+        templates: [],
+        templatesLoaded: false,
+        templatesLoading: false,
+        templateModalOpen: false,
+        editingTemplateId: null,
+        templateToDelete: null,
+        templateFormError: '',
+        templateForm: {
+            name: '',
+            description: '',
+            permissions: [],
+            scope_mode: 'all',
+            access_scopes: emptyScope(),
         },
 
         // Change Own Password Modal
@@ -109,8 +153,17 @@ export default function ipamApp(initialData) {
         toast: { show: false, message: '', type: 'info', timer: null },
 
         init() {
+            if (!this.can('subnets.view') && this.can('calculator.use')) {
+                this.activeTab = 'calculator';
+            }
+
             if (this.authUser?.is_admin) {
                 this.loadUsers();
+                this.loadTemplates();
+            }
+
+            if (this.authUser?.must_change_password) {
+                this.openPasswordModal();
             }
         },
 
@@ -118,6 +171,10 @@ export default function ipamApp(initialData) {
             if (!this.authUser) return false;
             if (this.authUser.is_admin) return true;
             return Array.isArray(this.authUser.permissions) && this.authUser.permissions.includes(permission);
+        },
+
+        get totalPermissionCount() {
+            return this.permissionGroups.reduce((acc, g) => acc + (g.permissions?.length || 0), 0);
         },
 
         touchTimestamp() {
@@ -138,7 +195,7 @@ export default function ipamApp(initialData) {
         },
 
         switchTab(tab) {
-            if (tab === 'calculator' && !this.can('use_calculator')) {
+            if (tab === 'calculator' && !this.can('calculator.use')) {
                 this.notify('Anda tidak memiliki izin mengakses Subnet Calculator.', 'warning');
                 return;
             }
@@ -149,8 +206,9 @@ export default function ipamApp(initialData) {
             this.activeTab = tab;
             this.sidebarOpen = false;
             this.dataMenuOpen = false;
-            if (tab === 'users' && !this.usersLoaded) {
-                this.loadUsers();
+            if (tab === 'users') {
+                if (!this.usersLoaded) this.loadUsers();
+                if (!this.templatesLoaded) this.loadTemplates();
             }
         },
 
@@ -163,8 +221,8 @@ export default function ipamApp(initialData) {
                     };
                 case 'users':
                     return {
-                        title: 'Kelola User & Hak Akses',
-                        subtitle: 'Atur akun Admin (admin) dan operator NOC (user) beserta izin kustomnya',
+                        title: 'Kelola User & Kredensial Kustom',
+                        subtitle: 'Atur akun Admin/NOC, matriks izin granular, template kredensial, scope POP & keamanan login',
                     };
                 default:
                     return {
@@ -351,7 +409,7 @@ export default function ipamApp(initialData) {
         },
 
         sendCalculatedToIpam() {
-            if (!this.can('manage_subnets')) {
+            if (!this.can('subnets.create')) {
                 this.notify('Anda tidak memiliki izin menambah Subnet.', 'warning');
                 return;
             }
@@ -371,7 +429,7 @@ export default function ipamApp(initialData) {
         },
 
         sendSplitBlockToIpam(block) {
-            if (!this.can('manage_subnets')) {
+            if (!this.can('subnets.create')) {
                 this.notify('Anda tidak memiliki izin menambah Subnet.', 'warning');
                 return;
             }
@@ -407,12 +465,7 @@ export default function ipamApp(initialData) {
                 });
             });
 
-            return {
-                active,
-                reserved,
-                free,
-                nodesCount: deviceSet.size,
-            };
+            return { active, reserved, free, nodesCount: deviceSet.size };
         },
 
         get uniqueNodes() {
@@ -487,12 +540,7 @@ export default function ipamApp(initialData) {
                 if (prefix >= 8 && prefix <= 30) {
                     const usable = Math.pow(2, 32 - prefix) - 2;
                     const pct = usable > 0 ? Math.min(100, Math.round((active / usable) * 100)) : 0;
-                    return {
-                        active,
-                        usable,
-                        capacityLabel: `/ ${usable} usable`,
-                        percent: pct,
-                    };
+                    return { active, usable, capacityLabel: `/ ${usable} usable`, percent: pct };
                 }
             }
             return {
@@ -530,7 +578,7 @@ export default function ipamApp(initialData) {
         },
 
         // =====================================================================
-        // DRAWER & HOST CRUD (MySQL API)
+        // DRAWER & HOST CRUD
         // =====================================================================
         openSubnetDrawer(subnetId) {
             this.selectedSubnetId = subnetId;
@@ -550,13 +598,16 @@ export default function ipamApp(initialData) {
         },
 
         editHost(host) {
-            if (!this.can('manage_hosts')) return;
+            if (!this.can('hosts.update')) return;
             this.editingHostId = host.id;
             this.hostForm = { ...host };
         },
 
         async saveHost() {
-            if (!this.selectedSubnet || !this.can('manage_hosts') || this.saving) return;
+            if (!this.selectedSubnet || this.saving) return;
+            if (this.editingHostId && !this.can('hosts.update')) return;
+            if (!this.editingHostId && !this.can('hosts.create')) return;
+
             const ipTrim = this.hostForm.ip.trim();
             const devTrim = this.hostForm.device.trim();
             if (!ipTrim || !devTrim) return;
@@ -574,9 +625,7 @@ export default function ipamApp(initialData) {
                 if (this.editingHostId) {
                     const data = await apiRequest(`/api/hosts/${this.editingHostId}`, 'PUT', payload);
                     const idx = this.selectedSubnet.hosts.findIndex((h) => h.id === this.editingHostId);
-                    if (idx !== -1) {
-                        this.selectedSubnet.hosts[idx] = data.host;
-                    }
+                    if (idx !== -1) this.selectedSubnet.hosts[idx] = data.host;
                     this.notify(data.message || `IP ${ipTrim} diperbarui`, 'success');
                 } else {
                     const data = await apiRequest(`/api/subnets/${this.selectedSubnet.id}/hosts`, 'POST', payload);
@@ -593,7 +642,7 @@ export default function ipamApp(initialData) {
         },
 
         async deleteHost(hostId) {
-            if (!this.selectedSubnet || !this.can('manage_hosts') || this.saving) return;
+            if (!this.selectedSubnet || !this.can('hosts.delete') || this.saving) return;
             this.saving = true;
             try {
                 const data = await apiRequest(`/api/hosts/${hostId}`, 'DELETE');
@@ -609,7 +658,7 @@ export default function ipamApp(initialData) {
         },
 
         async cycleHostStatus(host) {
-            if (!this.can('manage_hosts') || this.saving) return;
+            if (!this.can('hosts.cycle_status') || this.saving) return;
             try {
                 const data = await apiRequest(`/api/hosts/${host.id}/cycle-status`, 'PATCH');
                 host.status = data.host.status;
@@ -621,11 +670,15 @@ export default function ipamApp(initialData) {
         },
 
         // =====================================================================
-        // SUBNET CRUD (MySQL API)
+        // SUBNET CRUD
         // =====================================================================
         openSubnetModal(subnet = null) {
-            if (!this.can('manage_subnets')) {
-                this.notify('Anda tidak memiliki izin mengelola Subnet.', 'warning');
+            if (subnet && !this.can('subnets.update')) {
+                this.notify('Anda tidak memiliki izin mengubah Subnet.', 'warning');
+                return;
+            }
+            if (!subnet && !this.can('subnets.create')) {
+                this.notify('Anda tidak memiliki izin menambah Subnet.', 'warning');
                 return;
             }
             if (subnet) {
@@ -645,7 +698,10 @@ export default function ipamApp(initialData) {
         },
 
         async saveSubnet() {
-            if (!this.can('manage_subnets') || this.saving) return;
+            if (this.saving) return;
+            if (this.editingSubnetId && !this.can('subnets.update')) return;
+            if (!this.editingSubnetId && !this.can('subnets.create')) return;
+
             const vlanTrim = this.subnetForm.vlan.trim();
             const cidrTrim = this.subnetForm.cidr.trim();
             const nodeTrim = this.subnetForm.node.trim();
@@ -664,9 +720,7 @@ export default function ipamApp(initialData) {
                 if (this.editingSubnetId) {
                     const data = await apiRequest(`/api/subnets/${this.editingSubnetId}`, 'PUT', payload);
                     const idx = this.subnets.findIndex((s) => s.id === this.editingSubnetId);
-                    if (idx !== -1) {
-                        this.subnets[idx] = data.subnet;
-                    }
+                    if (idx !== -1) this.subnets[idx] = data.subnet;
                     this.notify(data.message || `Subnet ${vlanTrim} diperbarui`, 'success');
                 } else {
                     const data = await apiRequest('/api/subnets', 'POST', payload);
@@ -683,21 +737,19 @@ export default function ipamApp(initialData) {
         },
 
         confirmDeleteSubnet(subnet) {
-            if (!this.can('manage_subnets')) return;
+            if (!this.can('subnets.delete')) return;
             this.subnetToDelete = subnet;
         },
 
         async executeDeleteSubnet() {
-            if (!this.subnetToDelete || !this.can('manage_subnets') || this.saving) return;
+            if (!this.subnetToDelete || !this.can('subnets.delete') || this.saving) return;
             const targetId = this.subnetToDelete.id;
             const deletedName = this.subnetToDelete.vlan;
 
             this.saving = true;
             try {
                 const data = await apiRequest(`/api/subnets/${targetId}`, 'DELETE');
-                if (this.selectedSubnetId === targetId) {
-                    this.closeDrawer();
-                }
+                if (this.selectedSubnetId === targetId) this.closeDrawer();
                 this.subnets = this.subnets.filter((s) => s.id !== targetId);
                 this.subnetToDelete = null;
                 this.touchTimestamp();
@@ -710,7 +762,7 @@ export default function ipamApp(initialData) {
         },
 
         async resetToDefault() {
-            if (!this.can('reset_default') || this.saving) return;
+            if (!this.can('data.reset_default') || this.saving) return;
             this.saving = true;
             try {
                 const data = await apiRequest('/api/ipam/reset-default', 'POST');
@@ -757,7 +809,7 @@ export default function ipamApp(initialData) {
         },
 
         exportJSON() {
-            if (!this.can('import_export')) return;
+            if (!this.can('data.export')) return;
             const dataStr = JSON.stringify(this.subnets, null, 2);
             const blob = new Blob([dataStr], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
@@ -771,7 +823,7 @@ export default function ipamApp(initialData) {
         },
 
         importJSON(event) {
-            if (!this.can('import_export')) return;
+            if (!this.can('data.import')) return;
             const file = event.target.files[0];
             if (!file) return;
             const reader = new FileReader();
@@ -796,7 +848,7 @@ export default function ipamApp(initialData) {
         },
 
         exportCSV() {
-            if (!this.can('import_export')) return;
+            if (!this.can('data.export')) return;
             const headers = ['VLAN', 'CIDR', 'Kategori', 'Node_POP', 'IP_Address', 'Perangkat', 'Interface', 'Status', 'Catatan_NOC'];
             const rows = [headers.join(',')];
 
@@ -854,7 +906,7 @@ export default function ipamApp(initialData) {
         },
 
         // =====================================================================
-        // USER MANAGEMENT (ADMIN ONLY)
+        // USER MANAGEMENT & GRANULAR CREDENTIALS (ADMIN ONLY)
         // =====================================================================
         get filteredUsers() {
             const q = this.userSearchQuery.trim().toLowerCase();
@@ -864,7 +916,8 @@ export default function ipamApp(initialData) {
                 return (
                     (u.name || '').toLowerCase().includes(q) ||
                     (u.username || '').toLowerCase().includes(q) ||
-                    (u.email || '').toLowerCase().includes(q)
+                    (u.email || '').toLowerCase().includes(q) ||
+                    (u.permission_template_name || '').toLowerCase().includes(q)
                 );
             });
         },
@@ -874,7 +927,7 @@ export default function ipamApp(initialData) {
                 total: this.users.length,
                 admins: this.users.filter((u) => u.role === 'admin').length,
                 nocs: this.users.filter((u) => u.role === 'user').length,
-                inactive: this.users.filter((u) => !u.is_active).length,
+                inactive: this.users.filter((u) => !u.is_active || u.is_expired).length,
             };
         },
 
@@ -895,17 +948,26 @@ export default function ipamApp(initialData) {
         openUserModal(user = null) {
             if (!this.authUser?.is_admin) return;
             this.userFormError = '';
+            this.userModalTab = 'account';
+
             if (user) {
                 this.editingUserId = user.id;
+                const parsedScope = normalizeScopeForForm(user.access_scopes);
                 this.userForm = {
                     name: user.name,
                     username: user.username,
                     email: user.email,
                     role: user.role,
+                    permission_template_id: user.permission_template_id ? String(user.permission_template_id) : '',
                     is_active: Boolean(user.is_active),
+                    expires_at: user.expires_at_input || '',
+                    must_change_password: Boolean(user.must_change_password),
+                    allowed_ips_text: Array.isArray(user.allowed_ips) ? user.allowed_ips.join('\n') : '',
                     password: '',
                     password_confirmation: '',
                     permissions: Array.isArray(user.permissions) ? [...user.permissions] : [...this.defaultNocPermissions],
+                    scope_mode: parsedScope.mode,
+                    access_scopes: parsedScope.scopes,
                 };
             } else {
                 this.editingUserId = null;
@@ -914,40 +976,69 @@ export default function ipamApp(initialData) {
                     username: '',
                     email: '',
                     role: 'user',
+                    permission_template_id: '',
                     is_active: true,
+                    expires_at: '',
+                    must_change_password: false,
+                    allowed_ips_text: '',
                     password: '',
                     password_confirmation: '',
                     permissions: [...this.defaultNocPermissions],
+                    scope_mode: 'all',
+                    access_scopes: emptyScope(),
                 };
             }
             this.userModalOpen = true;
         },
 
-        applyPermissionPreset(preset) {
-            if (preset === 'standard') {
-                this.userForm.permissions = [...this.defaultNocPermissions];
-            } else if (preset === 'full') {
-                this.userForm.permissions = Object.keys(this.permissionCatalog);
-            } else if (preset === 'readonly') {
-                this.userForm.permissions = [];
+        applyTemplateToUserForm(templateId) {
+            if (!templateId) return;
+            const tpl = this.templates.find((t) => String(t.id) === String(templateId));
+            if (!tpl) return;
+            this.userForm.permissions = Array.isArray(tpl.permissions) ? [...tpl.permissions] : [];
+            const parsedScope = normalizeScopeForForm(tpl.access_scopes);
+            this.userForm.scope_mode = parsedScope.mode;
+            this.userForm.access_scopes = parsedScope.scopes;
+            this.notify(`Template '${tpl.name}' diterapkan — Anda tetap bisa kustomisasi manual.`, 'info');
+        },
+
+        togglePermissionGroup(targetObj, group) {
+            const keys = (group.permissions || []).map((p) => p.key);
+            const allSelected = keys.every((k) => targetObj.permissions.includes(k));
+            if (allSelected) {
+                targetObj.permissions = targetObj.permissions.filter((k) => !keys.includes(k));
+            } else {
+                const set = new Set([...targetObj.permissions, ...keys]);
+                targetObj.permissions = Array.from(set);
             }
         },
 
-        permissionShortLabel(key) {
-            switch (key) {
-                case 'manage_subnets':
-                    return 'Kelola Subnet';
-                case 'manage_hosts':
-                    return 'Kelola IP Host';
-                case 'use_calculator':
-                    return 'Calculator';
-                case 'import_export':
-                    return 'Import/Export';
-                case 'reset_default':
-                    return 'Reset Default';
-                default:
-                    return key;
+        isGroupFullySelected(targetObj, group) {
+            const keys = (group.permissions || []).map((p) => p.key);
+            return keys.length > 0 && keys.every((k) => targetObj.permissions.includes(k));
+        },
+
+        selectAllPermissions(targetObj, selectAll) {
+            if (!selectAll) {
+                targetObj.permissions = [];
+                return;
             }
+            const all = [];
+            this.permissionGroups.forEach((g) => g.permissions.forEach((p) => all.push(p.key)));
+            targetObj.permissions = all;
+        },
+
+        permissionShortLabel(key) {
+            return this.permissionShortLabels[key] || key;
+        },
+
+        formatScopeSummary(scopes) {
+            if (!scopes) return 'Semua Segmen';
+            const parts = [];
+            if (scopes.categories?.length) parts.push(`${scopes.categories.length} Kategori`);
+            if (scopes.nodes?.length) parts.push(`${scopes.nodes.length} POP`);
+            if (scopes.subnet_ids?.length) parts.push(`${scopes.subnet_ids.length} VLAN`);
+            return parts.length > 0 ? parts.join(' • ') : 'Semua Segmen';
         },
 
         async saveUser() {
@@ -956,13 +1047,32 @@ export default function ipamApp(initialData) {
             this.saving = true;
 
             try {
+                const allowedIps = (this.userForm.allowed_ips_text || '')
+                    .split(/[\n,;]+/)
+                    .map((v) => v.trim())
+                    .filter((v) => v.length > 0);
+
+                const isAdmin = this.userForm.role === 'admin';
                 const payload = {
                     name: this.userForm.name.trim(),
                     username: this.userForm.username.trim(),
                     email: this.userForm.email.trim(),
                     role: this.userForm.role,
+                    permission_template_id: isAdmin || !this.userForm.permission_template_id
+                        ? null
+                        : Number(this.userForm.permission_template_id),
                     is_active: Boolean(this.userForm.is_active),
-                    permissions: this.userForm.role === 'admin' ? [] : [...this.userForm.permissions],
+                    expires_at: isAdmin || !this.userForm.expires_at ? null : this.userForm.expires_at,
+                    must_change_password: Boolean(this.userForm.must_change_password),
+                    allowed_ips: isAdmin ? [] : allowedIps,
+                    permissions: isAdmin ? [] : [...this.userForm.permissions],
+                    access_scopes: isAdmin || this.userForm.scope_mode === 'all'
+                        ? null
+                        : {
+                              categories: [...this.userForm.access_scopes.categories],
+                              nodes: [...this.userForm.access_scopes.nodes],
+                              subnet_ids: this.userForm.access_scopes.subnet_ids.map((id) => Number(id)),
+                          },
                 };
 
                 if (this.userForm.password) {
@@ -973,9 +1083,7 @@ export default function ipamApp(initialData) {
                 if (this.editingUserId) {
                     const data = await apiRequest(`/api/users/${this.editingUserId}`, 'PUT', payload);
                     const idx = this.users.findIndex((u) => u.id === this.editingUserId);
-                    if (idx !== -1) {
-                        this.users[idx] = data.user;
-                    }
+                    if (idx !== -1) this.users[idx] = data.user;
                     if (data.user.id === this.authUser.id) {
                         this.authUser.name = data.user.name;
                         this.authUser.username = data.user.username;
@@ -989,8 +1097,24 @@ export default function ipamApp(initialData) {
                 }
 
                 this.userModalOpen = false;
+                this.loadTemplates();
             } catch (err) {
                 this.userFormError = err.message;
+                this.userModalTab = 'account';
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        async revokeUserSessions(user) {
+            if (!this.authUser?.is_admin || user.id === this.authUser.id || this.saving) return;
+            this.saving = true;
+            try {
+                const data = await apiRequest(`/api/users/${user.id}/revoke-sessions`, 'POST');
+                user.active_sessions_count = data.active_sessions_count ?? 0;
+                this.notify(data.message || 'Sesi user diputus.', 'info');
+            } catch (err) {
+                this.notify(err.message, 'error');
             } finally {
                 this.saving = false;
             }
@@ -1009,7 +1133,108 @@ export default function ipamApp(initialData) {
                 const data = await apiRequest(`/api/users/${targetId}`, 'DELETE');
                 this.users = this.users.filter((u) => u.id !== targetId);
                 this.userToDelete = null;
+                this.loadTemplates();
                 this.notify(data.message || 'User telah dihapus', 'warning');
+            } catch (err) {
+                this.notify(err.message, 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        // =====================================================================
+        // PERMISSION TEMPLATES CRUD (ADMIN ONLY)
+        // =====================================================================
+        async loadTemplates() {
+            if (!this.authUser?.is_admin) return;
+            this.templatesLoading = true;
+            try {
+                const data = await apiRequest('/api/permission-templates', 'GET');
+                this.templates = data.templates || [];
+                this.templatesLoaded = true;
+            } catch (err) {
+                this.notify(err.message, 'error');
+            } finally {
+                this.templatesLoading = false;
+            }
+        },
+
+        openTemplateModal(template = null) {
+            if (!this.authUser?.is_admin) return;
+            this.templateFormError = '';
+            if (template) {
+                this.editingTemplateId = template.id;
+                const parsedScope = normalizeScopeForForm(template.access_scopes);
+                this.templateForm = {
+                    name: template.name,
+                    description: template.description || '',
+                    permissions: Array.isArray(template.permissions) ? [...template.permissions] : [],
+                    scope_mode: parsedScope.mode,
+                    access_scopes: parsedScope.scopes,
+                };
+            } else {
+                this.editingTemplateId = null;
+                this.templateForm = {
+                    name: '',
+                    description: '',
+                    permissions: [...this.defaultNocPermissions],
+                    scope_mode: 'all',
+                    access_scopes: emptyScope(),
+                };
+            }
+            this.templateModalOpen = true;
+        },
+
+        async saveTemplate() {
+            if (!this.authUser?.is_admin || this.saving) return;
+            this.templateFormError = '';
+            this.saving = true;
+            try {
+                const payload = {
+                    name: this.templateForm.name.trim(),
+                    description: (this.templateForm.description || '').trim(),
+                    permissions: [...this.templateForm.permissions],
+                    access_scopes: this.templateForm.scope_mode === 'all'
+                        ? null
+                        : {
+                              categories: [...this.templateForm.access_scopes.categories],
+                              nodes: [...this.templateForm.access_scopes.nodes],
+                              subnet_ids: this.templateForm.access_scopes.subnet_ids.map((id) => Number(id)),
+                          },
+                };
+
+                if (this.editingTemplateId) {
+                    const data = await apiRequest(`/api/permission-templates/${this.editingTemplateId}`, 'PUT', payload);
+                    const idx = this.templates.findIndex((t) => t.id === this.editingTemplateId);
+                    if (idx !== -1) this.templates[idx] = data.template;
+                    this.notify(data.message || 'Template diperbarui', 'success');
+                } else {
+                    const data = await apiRequest('/api/permission-templates', 'POST', payload);
+                    this.templates.push(data.template);
+                    this.notify(data.message || 'Template dibuat', 'success');
+                }
+                this.templateModalOpen = false;
+            } catch (err) {
+                this.templateFormError = err.message;
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        confirmDeleteTemplate(template) {
+            if (!this.authUser?.is_admin || template.is_system) return;
+            this.templateToDelete = template;
+        },
+
+        async executeDeleteTemplate() {
+            if (!this.templateToDelete || !this.authUser?.is_admin || this.saving) return;
+            const targetId = this.templateToDelete.id;
+            this.saving = true;
+            try {
+                const data = await apiRequest(`/api/permission-templates/${targetId}`, 'DELETE');
+                this.templates = this.templates.filter((t) => t.id !== targetId);
+                this.templateToDelete = null;
+                this.notify(data.message || 'Template dihapus', 'warning');
             } catch (err) {
                 this.notify(err.message, 'error');
             } finally {
@@ -1026,12 +1251,18 @@ export default function ipamApp(initialData) {
             this.passwordModalOpen = true;
         },
 
+        closePasswordModal() {
+            if (this.authUser?.must_change_password) return;
+            this.passwordModalOpen = false;
+        },
+
         async saveOwnPassword() {
             if (this.saving) return;
             this.passwordFormError = '';
             this.saving = true;
             try {
                 const data = await apiRequest('/api/profile/password', 'PUT', this.passwordForm);
+                this.authUser.must_change_password = false;
                 this.passwordModalOpen = false;
                 this.notify(data.message || 'Password berhasil diperbarui', 'success');
             } catch (err) {

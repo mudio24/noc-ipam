@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\IpamController;
+use App\Http\Controllers\PermissionTemplateController;
 use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -35,6 +36,12 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             Route::post('/users', [UserController::class, 'store']);
             Route::put('/users/{user}', [UserController::class, 'update']);
             Route::delete('/users/{user}', [UserController::class, 'destroy']);
+            Route::post('/users/{user}/revoke-sessions', [UserController::class, 'revokeSessions']);
+
+            Route::get('/permission-templates', [PermissionTemplateController::class, 'index']);
+            Route::post('/permission-templates', [PermissionTemplateController::class, 'store']);
+            Route::put('/permission-templates/{permissionTemplate}', [PermissionTemplateController::class, 'update']);
+            Route::delete('/permission-templates/{permissionTemplate}', [PermissionTemplateController::class, 'destroy']);
         });
     });
 });

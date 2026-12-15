@@ -3,6 +3,13 @@
     <!-- ===================================================================== -->
     <div x-show="activeTab === 'ipam'" class="space-y-5">
 
+      <!-- Scope Restricted Notice -->
+      <div x-show="authUser.has_restricted_scope" x-cloak
+           class="rounded-xl bg-indigo-950/30 border border-indigo-500/30 px-4 py-2.5 flex items-center gap-2.5 text-xs text-indigo-200">
+        <svg class="w-4 h-4 text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <span>Ruang lingkup akun Anda dibatasi (<span class="font-mono font-semibold text-indigo-300" x-text="formatScopeSummary(authUser.access_scopes)"></span>). Hanya segmen yang diizinkan yang ditampilkan.</span>
+      </div>
+
       <!-- Compact Audit Alert Strip -->
       <div x-show="showAuditNote"
            class="rounded-xl bg-amber-950/20 border border-amber-500/25 border-l-4 border-l-amber-400 px-4 py-3 flex items-center justify-between gap-3">
@@ -228,18 +235,14 @@
                               class="px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/20 text-xs font-medium transition">
                         Detail IP
                       </button>
-                      <template x-if="can('manage_subnets')">
-                        <div class="inline-flex items-center gap-0.5">
-                          <button @click="openSubnetModal(subnet)" title="Edit Subnet"
-                                  class="p-1.5 rounded-lg hover:bg-slate-700/70 text-slate-400 hover:text-white transition">
-                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-                          </button>
-                          <button @click="confirmDeleteSubnet(subnet)" title="Hapus Subnet"
-                                  class="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition">
-                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                          </button>
-                        </div>
-                      </template>
+                      <button x-show="can('subnets.update')" @click="openSubnetModal(subnet)" title="Edit Subnet"
+                              class="p-1.5 rounded-lg hover:bg-slate-700/70 text-slate-400 hover:text-white transition">
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                      </button>
+                      <button x-show="can('subnets.delete')" @click="confirmDeleteSubnet(subnet)" title="Hapus Subnet"
+                              class="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition">
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                      </button>
                     </div>
                   </td>
                 </tr>

@@ -1,7 +1,7 @@
     <!-- ===================================================================== -->
     <!-- TAB 2: SUBNET CALCULATOR & VLSM SPLITTER                              -->
     <!-- ===================================================================== -->
-    <div x-show="activeTab === 'calculator' && can('use_calculator')" x-cloak class="space-y-5">
+    <div x-show="activeTab === 'calculator' && can('calculator.use')" x-cloak class="space-y-5">
 
       <!-- Input & Live Subnet Calculation Card -->
       <section class="rounded-2xl bg-noc-card border border-noc-border p-5 sm:p-6 space-y-5 shadow-xl">
@@ -33,14 +33,14 @@
 
         <!-- Input IP & CIDR Selector -->
         <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-          <div :class="can('manage_subnets') ? 'md:col-span-5' : 'md:col-span-7'">
+          <div :class="can('subnets.create') ? 'md:col-span-5' : 'md:col-span-7'">
             <label class="block text-xs font-medium text-slate-300 mb-1.5">Alamat IPv4 (Host atau Network)</label>
             <input type="text" x-model="calcIp" placeholder="mis. 172.24.25.0 atau 10.10.2.1"
                    class="w-full px-3.5 py-2.5 rounded-xl bg-noc-bg border font-mono text-sm text-white focus:outline-none transition"
                    :class="calcResult.valid ? 'border-noc-border focus:border-sky-500' : 'border-rose-500/60 focus:border-rose-500'" />
           </div>
 
-          <div :class="can('manage_subnets') ? 'md:col-span-4' : 'md:col-span-5'">
+          <div :class="can('subnets.create') ? 'md:col-span-4' : 'md:col-span-5'">
             <label class="block text-xs font-medium text-slate-300 mb-1.5">Prefix / CIDR (/8 – /32)</label>
             <select x-model.number="calcCidr"
                     class="w-full px-3.5 py-2.5 rounded-xl bg-noc-bg border border-noc-border font-mono text-sm text-white focus:outline-none focus:border-sky-500">
@@ -50,7 +50,7 @@
             </select>
           </div>
 
-          <div x-show="can('manage_subnets')" class="md:col-span-3">
+          <div x-show="can('subnets.create')" class="md:col-span-3">
             <button @click="sendCalculatedToIpam()" :disabled="!calcResult.valid"
                     class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-semibold text-xs sm:text-sm transition shadow-lg shadow-sky-500/20">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
@@ -197,7 +197,7 @@
                 <th class="py-3 px-4">Subnet CIDR</th>
                 <th class="py-3 px-4">Usable Host Range (Gateway – Peer)</th>
                 <th class="py-3 px-4">Broadcast</th>
-                <th x-show="can('manage_subnets')" class="py-3 px-4 text-right">Aksi</th>
+                <th x-show="can('subnets.create')" class="py-3 px-4 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-noc-border text-xs sm:text-sm">
@@ -215,7 +215,7 @@
                   </td>
                   <td class="py-3 px-4 font-mono text-xs text-emerald-300 whitespace-nowrap" x-text="block.range"></td>
                   <td class="py-3 px-4 font-mono text-xs text-slate-400 whitespace-nowrap" x-text="block.broadcast"></td>
-                  <td x-show="can('manage_subnets')" class="py-3 px-4 whitespace-nowrap text-right">
+                  <td x-show="can('subnets.create')" class="py-3 px-4 whitespace-nowrap text-right">
                     <button @click="sendSplitBlockToIpam(block)"
                             class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500 text-sky-300 hover:text-slate-950 border border-sky-500/30 font-semibold text-xs transition">
                       + Add to IPAM

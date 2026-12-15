@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\IpHost;
 use App\Models\Subnet;
 use App\Models\User;
+use App\Support\PermissionRegistry;
 use Database\Seeders\TopologySeeder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,7 +20,7 @@ class IpamController extends Controller
         $user = $request->user();
 
         $initialData = [
-            'subnets' => $this->loadAllSubnets(),
+            'subnets' => $user->hasPermission('subnets.view') ? $this->loadAllSubnets($user) : [],
             'user' => [
                 'id' => $user->id,
                 'name' => $user->name,
@@ -29,11 +30,16 @@ class IpamController extends Controller
                 'role_label' => $user->roleLabel(),
                 'is_admin' => $user->isAdmin(),
                 'permissions' => $user->resolvedPermissions(),
+                'access_scopes' => $user->normalizedScopes(),
+                'has_restricted_scope' => $user->hasRestrictedScope(),
+                'must_change_password' => (bool) $user->must_change_password,
             ],
-            'permissionCatalog' => User::PERMISSION_LABELS,
-            'defaultNocPermissions' => User::DEFAULT_NOC_PERMISSIONS,
+            'permissionGroups' => PermissionRegistry::groups(),
+            'permissionShortLabels' => PermissionRegistry::shortLabels(),
+            'defaultNocPermissions' => PermissionRegistry::defaultNocPermissions(),
             'categories' => Subnet::CATEGORIES,
             'statuses' => IpHost::STATUSES,
+            'scopeOptions' => $user->isAdmin() ? $this->buildScopeOptions() : null,
             'lastSaved' => now()->timezone('Asia/Jakarta')->format('H:i:s'),
         ];
 
@@ -42,66 +48,85 @@ class IpamController extends Controller
         ]);
     }
 
-    public function state(): JsonResponse
+    public function state(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $this->requirePermission($request, 'subnets.view');
+
         return response()->json([
-            'subnets' => $this->loadAllSubnets(),
+            'subnets' => $this->loadAllSubnets($user),
             'lastSaved' => now()->timezone('Asia/Jakarta')->format('H:i:s'),
         ]);
     }
 
     public function storeSubnet(Request $request): JsonResponse
     {
-        $this->requirePermission($request, 'manage_subnets');
+        $this->requirePermission($request, 'subnets.create');
 
         $validated = $this->validateSubnet($request);
-        $userId = $request->user()->id;
+        $user = $request->user();
+
+        $category = $validated['category'];
+        $node = trim($validated['node']);
+
+        if (! $user->canCreateSubnetWith($category, $node)) {
+            abort(403, 'Anda tidak memiliki izin menambah subnet di luar ruang lingkup (scope) kategori/POP akun Anda.');
+        }
 
         $subnet = Subnet::create([
             'vlan' => trim($validated['vlan']),
             'cidr' => trim($validated['cidr']),
-            'category' => $validated['category'],
-            'node' => trim($validated['node']),
+            'category' => $category,
+            'node' => $node,
             'description' => isset($validated['description']) ? trim((string) $validated['description']) : null,
             'sort_order' => ((int) Subnet::query()->max('sort_order')) + 1,
-            'created_by' => $userId,
-            'updated_by' => $userId,
+            'created_by' => $user->id,
+            'updated_by' => $user->id,
         ]);
 
         $subnet->load('hosts');
 
         return response()->json([
             'message' => "Subnet {$subnet->vlan} ditambahkan",
-            'subnet' => $this->serializeSubnet($subnet),
+            'subnet' => $this->serializeSubnet($subnet, $user->hasPermission('hosts.view')),
         ], 201);
     }
 
     public function updateSubnet(Request $request, Subnet $subnet): JsonResponse
     {
-        $this->requirePermission($request, 'manage_subnets');
+        $this->requirePermission($request, 'subnets.update');
+        $this->requireSubnetScope($request, $subnet);
 
         $validated = $this->validateSubnet($request);
+        $user = $request->user();
+
+        $newCategory = $validated['category'];
+        $newNode = trim($validated['node']);
+        if ($user->hasRestrictedScope() && ! $user->canCreateSubnetWith($newCategory, $newNode) && ! in_array($subnet->id, $user->normalizedScopes()['subnet_ids'] ?? [], true)) {
+            abort(403, 'Perubahan kategori/POP keluar dari ruang lingkup (scope) akun Anda.');
+        }
 
         $subnet->update([
             'vlan' => trim($validated['vlan']),
             'cidr' => trim($validated['cidr']),
-            'category' => $validated['category'],
-            'node' => trim($validated['node']),
+            'category' => $newCategory,
+            'node' => $newNode,
             'description' => isset($validated['description']) ? trim((string) $validated['description']) : null,
-            'updated_by' => $request->user()->id,
+            'updated_by' => $user->id,
         ]);
 
         $subnet->load('hosts');
 
         return response()->json([
             'message' => "Subnet {$subnet->vlan} diperbarui",
-            'subnet' => $this->serializeSubnet($subnet),
+            'subnet' => $this->serializeSubnet($subnet, $user->hasPermission('hosts.view')),
         ]);
     }
 
     public function destroySubnet(Request $request, Subnet $subnet): JsonResponse
     {
-        $this->requirePermission($request, 'manage_subnets');
+        $this->requirePermission($request, 'subnets.delete');
+        $this->requireSubnetScope($request, $subnet);
 
         $vlan = $subnet->vlan;
         $subnet->delete();
@@ -113,7 +138,8 @@ class IpamController extends Controller
 
     public function storeHost(Request $request, Subnet $subnet): JsonResponse
     {
-        $this->requirePermission($request, 'manage_hosts');
+        $this->requirePermission($request, 'hosts.create');
+        $this->requireSubnetScope($request, $subnet);
 
         $validated = $this->validateHost($request);
         $userId = $request->user()->id;
@@ -136,7 +162,8 @@ class IpamController extends Controller
 
     public function updateHost(Request $request, IpHost $host): JsonResponse
     {
-        $this->requirePermission($request, 'manage_hosts');
+        $this->requirePermission($request, 'hosts.update');
+        $this->requireSubnetScope($request, $host->subnet);
 
         $validated = $this->validateHost($request);
 
@@ -157,7 +184,8 @@ class IpamController extends Controller
 
     public function destroyHost(Request $request, IpHost $host): JsonResponse
     {
-        $this->requirePermission($request, 'manage_hosts');
+        $this->requirePermission($request, 'hosts.delete');
+        $this->requireSubnetScope($request, $host->subnet);
 
         $host->delete();
 
@@ -168,7 +196,8 @@ class IpamController extends Controller
 
     public function cycleHostStatus(Request $request, IpHost $host): JsonResponse
     {
-        $this->requirePermission($request, 'manage_hosts');
+        $this->requirePermission($request, 'hosts.cycle_status');
+        $this->requireSubnetScope($request, $host->subnet);
 
         $order = IpHost::STATUSES;
         $currentIndex = array_search($host->status, $order, true);
@@ -187,7 +216,12 @@ class IpamController extends Controller
 
     public function importJson(Request $request): JsonResponse
     {
-        $this->requirePermission($request, 'import_export');
+        $this->requirePermission($request, 'data.import');
+
+        $user = $request->user();
+        if ($user->hasRestrictedScope()) {
+            abort(403, 'Import JSON menyeluruh tidak diizinkan untuk akun dengan ruang lingkup (scope) terbatas.');
+        }
 
         $validated = $request->validate([
             'subnets' => ['required', 'array', 'min:1'],
@@ -204,7 +238,7 @@ class IpamController extends Controller
             'subnets.*.hosts.*.note' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $userId = $request->user()->id;
+        $userId = $user->id;
 
         DB::transaction(function () use ($validated, $userId): void {
             Subnet::query()->delete();
@@ -235,7 +269,7 @@ class IpamController extends Controller
             }
         });
 
-        $subnets = $this->loadAllSubnets();
+        $subnets = $this->loadAllSubnets($user);
 
         return response()->json([
             'message' => 'Berhasil import '.count($subnets).' subnet dari JSON',
@@ -246,13 +280,18 @@ class IpamController extends Controller
 
     public function resetDefault(Request $request): JsonResponse
     {
-        $this->requirePermission($request, 'reset_default');
+        $this->requirePermission($request, 'data.reset_default');
 
-        TopologySeeder::seedFresh($request->user()->id);
+        $user = $request->user();
+        if ($user->hasRestrictedScope()) {
+            abort(403, 'Reset topologi menyeluruh tidak diizinkan untuk akun dengan ruang lingkup (scope) terbatas.');
+        }
+
+        TopologySeeder::seedFresh($user->id);
 
         return response()->json([
             'message' => 'Data dikembalikan ke topologi awal ISP',
-            'subnets' => $this->loadAllSubnets(),
+            'subnets' => $this->loadAllSubnets($user),
             'lastSaved' => now()->timezone('Asia/Jakarta')->format('H:i:s'),
         ]);
     }
@@ -292,24 +331,63 @@ class IpamController extends Controller
         }
     }
 
+    private function requireSubnetScope(Request $request, ?Subnet $subnet): void
+    {
+        if (! $subnet || ! $request->user()->canAccessSubnet($subnet)) {
+            abort(403, 'Subnet ini berada di luar ruang lingkup (scope) akses akun Anda.');
+        }
+    }
+
     /**
      * @return list<array<string, mixed>>
      */
-    private function loadAllSubnets(): array
+    private function loadAllSubnets(User $user): array
     {
-        return Subnet::query()
-            ->with('hosts')
+        $canViewHosts = $user->hasPermission('hosts.view');
+
+        $query = Subnet::query()
             ->orderBy('sort_order')
-            ->orderBy('id')
+            ->orderBy('id');
+
+        if ($canViewHosts) {
+            $query->with('hosts');
+        }
+
+        $user->scopeSubnetsQuery($query);
+
+        return $query
             ->get()
-            ->map(fn (Subnet $subnet): array => $this->serializeSubnet($subnet))
+            ->map(fn (Subnet $subnet): array => $this->serializeSubnet($subnet, $canViewHosts))
             ->all();
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function serializeSubnet(Subnet $subnet): array
+    private function buildScopeOptions(): array
+    {
+        $subnets = Subnet::query()
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get(['id', 'vlan', 'cidr', 'category', 'node']);
+
+        return [
+            'categories' => Subnet::CATEGORIES,
+            'nodes' => $subnets->pluck('node')->filter()->unique()->values()->all(),
+            'subnets' => $subnets->map(fn (Subnet $s): array => [
+                'id' => $s->id,
+                'vlan' => $s->vlan,
+                'cidr' => $s->cidr,
+                'node' => $s->node,
+                'category' => $s->category,
+            ])->all(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializeSubnet(Subnet $subnet, bool $includeHosts = true): array
     {
         return [
             'id' => $subnet->id,
@@ -318,7 +396,9 @@ class IpamController extends Controller
             'category' => $subnet->category,
             'node' => $subnet->node,
             'description' => $subnet->description ?? '',
-            'hosts' => $subnet->hosts->map(fn (IpHost $host): array => $this->serializeHost($host))->all(),
+            'hosts' => $includeHosts
+                ? $subnet->hosts->map(fn (IpHost $host): array => $this->serializeHost($host))->all()
+                : [],
         ];
     }
 

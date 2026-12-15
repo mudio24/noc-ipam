@@ -13,20 +13,42 @@ class EnsureUserActive
     {
         $user = $request->user();
 
-        if ($user && ! $user->is_active) {
+        if (! $user) {
+            return $next($request);
+        }
+
+        $blockReason = null;
+
+        if (! $user->is_active) {
+            $blockReason = 'Akun Anda dinonaktifkan oleh Administrator.';
+        } elseif ($user->isExpired()) {
+            $blockReason = 'Masa berlaku akun Anda telah berakhir. Hubungi Administrator.';
+        } elseif (! $user->isIpAllowed($request->ip())) {
+            $blockReason = "Akses ditolak: IP Anda ({$request->ip()}) tidak termasuk dalam whitelist akun.";
+        }
+
+        if ($blockReason !== null) {
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
             if ($request->expectsJson()) {
-                return response()->json([
-                    'message' => 'Akun Anda dinonaktifkan oleh Administrator.',
-                ], 403);
+                return response()->json(['message' => $blockReason], 403);
             }
 
-            return redirect()->route('login')->withErrors([
-                'login' => 'Akun Anda dinonaktifkan oleh Administrator.',
-            ]);
+            return redirect()->route('login')->withErrors(['login' => $blockReason]);
+        }
+
+        if (
+            $user->must_change_password
+            && $request->expectsJson()
+            && ! $request->routeIs('profile.password')
+            && ! $request->routeIs('logout')
+        ) {
+            return response()->json([
+                'message' => 'Anda wajib mengganti password terlebih dahulu sebelum melanjutkan.',
+                'must_change_password' => true,
+            ], 403);
         }
 
         return $next($request);

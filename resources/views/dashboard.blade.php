@@ -72,7 +72,7 @@
       <div class="space-y-1">
         <p class="px-3 text-[10px] font-semibold uppercase tracking-widest text-slate-500 mb-2">Menu Utama</p>
 
-        <button @click="switchTab('ipam')"
+        <button x-show="can('subnets.view')" @click="switchTab('ipam')"
                 class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition"
                 :class="activeTab === 'ipam' ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30 shadow-sm' : 'text-slate-400 hover:text-white hover:bg-noc-panel/70 border border-transparent'">
           <span class="flex items-center gap-3">
@@ -84,7 +84,7 @@
                 x-text="subnets.length"></span>
         </button>
 
-        <button x-show="can('use_calculator')" @click="switchTab('calculator')"
+        <button x-show="can('calculator.use')" @click="switchTab('calculator')"
                 class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition"
                 :class="activeTab === 'calculator' ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30 shadow-sm' : 'text-slate-400 hover:text-white hover:bg-noc-panel/70 border border-transparent'">
           <span class="flex items-center gap-3">
@@ -189,7 +189,7 @@
           <template x-if="activeTab === 'ipam'">
             <div class="flex items-center gap-2.5">
               <!-- Data & Backup Dropdown -->
-              <div x-show="can('import_export') || can('reset_default')" class="relative" @click.outside="dataMenuOpen = false">
+              <div x-show="can('data.export') || (can('data.import') && !authUser.has_restricted_scope) || (can('data.reset_default') && !authUser.has_restricted_scope)" class="relative" @click.outside="dataMenuOpen = false">
                 <button @click="dataMenuOpen = !dataMenuOpen"
                         class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-noc-card hover:bg-noc-panel border border-noc-border text-xs sm:text-sm font-medium text-slate-200 transition">
                   <svg class="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
@@ -206,19 +206,13 @@
                      x-transition:leave-start="opacity-100 scale-100"
                      x-transition:leave-end="opacity-0 scale-95"
                      class="absolute right-0 mt-2 w-52 rounded-2xl bg-noc-card border border-noc-border shadow-2xl py-1.5 z-30">
-                  <template x-if="can('import_export')">
+                  <template x-if="can('data.export')">
                     <div>
                       <button @click="exportJSON(); dataMenuOpen = false"
                               class="w-full px-4 py-2.5 text-left text-xs font-medium text-slate-200 hover:bg-noc-panel flex items-center gap-2.5 transition">
                         <svg class="w-4 h-4 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
                         Export Backup JSON
                       </button>
-
-                      <label class="cursor-pointer w-full px-4 py-2.5 text-left text-xs font-medium text-slate-200 hover:bg-noc-panel flex items-center gap-2.5 transition">
-                        <svg class="w-4 h-4 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-                        Import Backup JSON
-                        <input type="file" accept=".json" @change="importJSON($event); dataMenuOpen = false" class="hidden" />
-                      </label>
 
                       <button @click="exportCSV(); dataMenuOpen = false"
                               class="w-full px-4 py-2.5 text-left text-xs font-medium text-slate-200 hover:bg-noc-panel flex items-center gap-2.5 transition">
@@ -228,7 +222,15 @@
                     </div>
                   </template>
 
-                  <template x-if="can('reset_default')">
+                  <template x-if="can('data.import') && !authUser.has_restricted_scope">
+                    <label class="cursor-pointer w-full px-4 py-2.5 text-left text-xs font-medium text-slate-200 hover:bg-noc-panel flex items-center gap-2.5 transition">
+                      <svg class="w-4 h-4 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                      Import Backup JSON
+                      <input type="file" accept=".json" @change="importJSON($event); dataMenuOpen = false" class="hidden" />
+                    </label>
+                  </template>
+
+                  <template x-if="can('data.reset_default') && !authUser.has_restricted_scope">
                     <div class="border-t border-noc-border mt-1 pt-1">
                       <button @click="showResetConfirm = true; dataMenuOpen = false"
                               class="w-full px-4 py-2.5 text-left text-xs font-medium text-rose-300 hover:bg-rose-950/50 flex items-center gap-2.5 transition">
@@ -241,7 +243,7 @@
               </div>
 
               <!-- Primary CTA -->
-              <button x-show="can('manage_subnets')" @click="openSubnetModal()"
+              <button x-show="can('subnets.create')" @click="openSubnetModal()"
                       class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs sm:text-sm transition shadow-lg shadow-sky-500/20">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
                 <span>Tambah Subnet</span>
@@ -252,7 +254,7 @@
           <!-- Actions for Calculator Tab -->
           <template x-if="activeTab === 'calculator'">
             <div class="flex items-center gap-2">
-              <button x-show="can('manage_subnets')" @click="sendCalculatedToIpam()" :disabled="!calcResult.valid"
+              <button x-show="can('subnets.create')" @click="sendCalculatedToIpam()" :disabled="!calcResult.valid"
                       class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-semibold text-xs sm:text-sm transition shadow-lg shadow-sky-500/20">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
                 <span>Add Subnet ke IPAM</span>
@@ -262,11 +264,18 @@
 
           <!-- Actions for Kelola User Tab -->
           <template x-if="activeTab === 'users' && authUser.is_admin">
-            <button @click="openUserModal()"
-                    class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs sm:text-sm transition shadow-lg shadow-amber-400/20">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-              <span>Tambah User</span>
-            </button>
+            <div class="flex items-center gap-2">
+              <button x-show="userSubTab === 'users'" @click="openUserModal()"
+                      class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs sm:text-sm transition shadow-lg shadow-amber-400/20">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+                <span>Tambah User</span>
+              </button>
+              <button x-show="userSubTab === 'templates'" @click="openTemplateModal()"
+                      class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs sm:text-sm transition shadow-lg shadow-sky-500/20">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+                <span>Tambah Template</span>
+              </button>
+            </div>
           </template>
         </div>
       </div>
