@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\PermissionTemplate;
 use App\Models\Subnet;
+use App\Support\ActivityLogger;
 use App\Support\PermissionRegistry;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,6 +49,17 @@ class PermissionTemplateController extends Controller
 
         $template->loadCount('users');
 
+        ActivityLogger::record(
+            module: 'template',
+            action: 'created',
+            description: "Membuat template kredensial '{$template->name}' (".count($template->permissions ?? []).' izin).',
+            subjectType: 'PermissionTemplate',
+            subjectId: $template->id,
+            subjectLabel: $template->name,
+            severity: 'success',
+            request: $request,
+        );
+
         return response()->json([
             'message' => "Template '{$template->name}' berhasil dibuat.",
             'template' => $this->serializeTemplate($template),
@@ -67,6 +79,17 @@ class PermissionTemplateController extends Controller
 
         $permissionTemplate->loadCount('users');
 
+        ActivityLogger::record(
+            module: 'template',
+            action: 'updated',
+            description: "Memperbarui template kredensial '{$permissionTemplate->name}' (".count($permissionTemplate->permissions ?? []).' izin).',
+            subjectType: 'PermissionTemplate',
+            subjectId: $permissionTemplate->id,
+            subjectLabel: $permissionTemplate->name,
+            severity: 'info',
+            request: $request,
+        );
+
         return response()->json([
             'message' => "Template '{$permissionTemplate->name}' berhasil diperbarui.",
             'template' => $this->serializeTemplate($permissionTemplate),
@@ -82,7 +105,18 @@ class PermissionTemplateController extends Controller
         }
 
         $name = $permissionTemplate->name;
+        $tplId = $permissionTemplate->id;
         $permissionTemplate->delete();
+
+        ActivityLogger::record(
+            module: 'template',
+            action: 'deleted',
+            description: "Menghapus template kredensial '{$name}'.",
+            subjectType: 'PermissionTemplate',
+            subjectId: $tplId,
+            subjectLabel: $name,
+            severity: 'danger',
+        );
 
         return response()->json([
             'message' => "Template '{$name}' telah dihapus.",

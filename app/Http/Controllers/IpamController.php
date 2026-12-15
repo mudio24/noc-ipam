@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\IpHost;
 use App\Models\Subnet;
 use App\Models\User;
+use App\Support\ActivityLogger;
 use App\Support\PermissionRegistry;
 use Database\Seeders\TopologySeeder;
 use Illuminate\Http\JsonResponse;
@@ -86,6 +87,21 @@ class IpamController extends Controller
 
         $subnet->load('hosts');
 
+        ActivityLogger::record(
+            module: 'subnet',
+            action: 'created',
+            description: "Menambahkan subnet {$subnet->vlan} ({$subnet->cidr}) pada {$subnet->node}.",
+            subjectType: 'Subnet',
+            subjectId: $subnet->id,
+            subjectLabel: "{$subnet->vlan} ({$subnet->cidr})",
+            severity: 'success',
+            properties: [
+                'category' => $subnet->category,
+                'node' => $subnet->node,
+            ],
+            request: $request,
+        );
+
         return response()->json([
             'message' => "Subnet {$subnet->vlan} ditambahkan",
             'subnet' => $this->serializeSubnet($subnet, $user->hasPermission('hosts.view')),
@@ -106,6 +122,8 @@ class IpamController extends Controller
             abort(403, 'Perubahan kategori/POP keluar dari ruang lingkup (scope) akun Anda.');
         }
 
+        $before = $subnet->only(['vlan', 'cidr', 'category', 'node', 'description']);
+
         $subnet->update([
             'vlan' => trim($validated['vlan']),
             'cidr' => trim($validated['cidr']),
@@ -116,6 +134,21 @@ class IpamController extends Controller
         ]);
 
         $subnet->load('hosts');
+
+        ActivityLogger::record(
+            module: 'subnet',
+            action: 'updated',
+            description: "Memperbarui subnet {$subnet->vlan} ({$subnet->cidr}).",
+            subjectType: 'Subnet',
+            subjectId: $subnet->id,
+            subjectLabel: "{$subnet->vlan} ({$subnet->cidr})",
+            severity: 'info',
+            properties: [
+                'before' => $before,
+                'after' => $subnet->only(['vlan', 'cidr', 'category', 'node', 'description']),
+            ],
+            request: $request,
+        );
 
         return response()->json([
             'message' => "Subnet {$subnet->vlan} diperbarui",
@@ -129,7 +162,22 @@ class IpamController extends Controller
         $this->requireSubnetScope($request, $subnet);
 
         $vlan = $subnet->vlan;
+        $cidr = $subnet->cidr;
+        $subnetId = $subnet->id;
+        $hostsCount = $subnet->hosts()->count();
         $subnet->delete();
+
+        ActivityLogger::record(
+            module: 'subnet',
+            action: 'deleted',
+            description: "Menghapus subnet {$vlan} ({$cidr}) beserta {$hostsCount} IP host di dalamnya.",
+            subjectType: 'Subnet',
+            subjectId: $subnetId,
+            subjectLabel: "{$vlan} ({$cidr})",
+            severity: 'danger',
+            properties: ['deleted_hosts_count' => $hostsCount],
+            request: $request,
+        );
 
         return response()->json([
             'message' => "Subnet {$vlan} telah dihapus",
@@ -154,6 +202,22 @@ class IpamController extends Controller
             'updated_by' => $userId,
         ]);
 
+        ActivityLogger::record(
+            module: 'host',
+            action: 'created',
+            description: "Menambahkan IP host {$host->ip} ({$host->device}) pada {$subnet->vlan}.",
+            subjectType: 'IpHost',
+            subjectId: $host->id,
+            subjectLabel: "{$host->ip} ({$host->device})",
+            severity: 'success',
+            properties: [
+                'subnet' => "{$subnet->vlan} ({$subnet->cidr})",
+                'status' => $host->status,
+                'iface' => $host->iface,
+            ],
+            request: $request,
+        );
+
         return response()->json([
             'message' => "IP {$host->ip} ditambahkan",
             'host' => $this->serializeHost($host),
@@ -167,6 +231,8 @@ class IpamController extends Controller
 
         $validated = $this->validateHost($request);
 
+        $before = $host->only(['ip', 'device', 'iface', 'status', 'note']);
+
         $host->update([
             'ip' => trim($validated['ip']),
             'device' => trim($validated['device']),
@@ -176,9 +242,26 @@ class IpamController extends Controller
             'updated_by' => $request->user()->id,
         ]);
 
+        $fresh = $host->fresh();
+
+        ActivityLogger::record(
+            module: 'host',
+            action: 'updated',
+            description: "Memperbarui IP host {$fresh->ip} ({$fresh->device}).",
+            subjectType: 'IpHost',
+            subjectId: $fresh->id,
+            subjectLabel: "{$fresh->ip} ({$fresh->device})",
+            severity: 'info',
+            properties: [
+                'before' => $before,
+                'after' => $fresh->only(['ip', 'device', 'iface', 'status', 'note']),
+            ],
+            request: $request,
+        );
+
         return response()->json([
-            'message' => "IP {$host->ip} diperbarui",
-            'host' => $this->serializeHost($host->fresh()),
+            'message' => "IP {$fresh->ip} diperbarui",
+            'host' => $this->serializeHost($fresh),
         ]);
     }
 
@@ -187,7 +270,22 @@ class IpamController extends Controller
         $this->requirePermission($request, 'hosts.delete');
         $this->requireSubnetScope($request, $host->subnet);
 
+        $hostId = $host->id;
+        $ip = $host->ip;
+        $device = $host->device;
+        $vlan = $host->subnet?->vlan;
         $host->delete();
+
+        ActivityLogger::record(
+            module: 'host',
+            action: 'deleted',
+            description: "Menghapus entri IP host {$ip} ({$device})".($vlan ? " dari {$vlan}." : '.'),
+            subjectType: 'IpHost',
+            subjectId: $hostId,
+            subjectLabel: "{$ip} ({$device})",
+            severity: 'danger',
+            request: $request,
+        );
 
         return response()->json([
             'message' => 'Entri IP dihapus',
@@ -203,10 +301,23 @@ class IpamController extends Controller
         $currentIndex = array_search($host->status, $order, true);
         $nextStatus = $order[$currentIndex === false ? 0 : (($currentIndex + 1) % count($order))];
 
+        $oldStatus = $host->status;
         $host->update([
             'status' => $nextStatus,
             'updated_by' => $request->user()->id,
         ]);
+
+        ActivityLogger::record(
+            module: 'host',
+            action: 'status_cycled',
+            description: "Mengubah status IP {$host->ip} ({$host->device}) dari {$oldStatus} ke {$nextStatus}.",
+            subjectType: 'IpHost',
+            subjectId: $host->id,
+            subjectLabel: "{$host->ip} ({$host->device})",
+            severity: 'info',
+            properties: ['from' => $oldStatus, 'to' => $nextStatus],
+            request: $request,
+        );
 
         return response()->json([
             'message' => "Status {$host->ip} diubah ke {$nextStatus}",
@@ -271,6 +382,17 @@ class IpamController extends Controller
 
         $subnets = $this->loadAllSubnets($user);
 
+        ActivityLogger::record(
+            module: 'data',
+            action: 'imported',
+            description: 'Mengimpor backup JSON ('.count($subnets).' subnet menggantikan data sebelumnya).',
+            subjectType: 'Subnet',
+            subjectLabel: count($subnets).' Subnet',
+            severity: 'warning',
+            properties: ['subnets_count' => count($subnets)],
+            request: $request,
+        );
+
         return response()->json([
             'message' => 'Berhasil import '.count($subnets).' subnet dari JSON',
             'subnets' => $subnets,
@@ -288,6 +410,16 @@ class IpamController extends Controller
         }
 
         TopologySeeder::seedFresh($user->id);
+
+        ActivityLogger::record(
+            module: 'data',
+            action: 'reset_default',
+            description: 'Mengembalikan seluruh topologi IPAM ke data baseline default ISP.',
+            subjectType: 'Topology',
+            subjectLabel: 'Topologi Awal ISP',
+            severity: 'warning',
+            request: $request,
+        );
 
         return response()->json([
             'message' => 'Data dikembalikan ke topologi awal ISP',

@@ -815,3 +815,96 @@
       </div>
     </div>
   </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: DETAIL LOG AKTIVITAS                                           -->
+  <!-- ===================================================================== -->
+  <div x-show="selectedLog !== null" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div @click="selectedLog = null" class="fixed inset-0 bg-black/75 backdrop-blur-sm"></div>
+    <div class="relative w-full max-w-xl max-h-[88vh] flex flex-col rounded-2xl bg-noc-card border border-noc-border shadow-2xl z-10 overflow-hidden">
+      <div class="px-6 py-4 bg-noc-bg/90 border-b border-noc-border flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="text-base font-bold text-white">Detail Log Aktivitas</h3>
+          <p class="text-xs font-mono text-slate-400 mt-0.5" x-text="'#' + (selectedLog?.id || '') + ' • ' + (selectedLog?.created_at || '')"></p>
+        </div>
+        <button @click="selectedLog = null" class="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div x-show="selectedLog" class="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-md font-semibold border"
+                :class="logModuleBadgeClass(selectedLog?.module)"
+                x-text="logModuleLabel(selectedLog?.module)"></span>
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full font-mono border"
+                :class="logSeverityBadgeClass(selectedLog?.severity)"
+                x-text="selectedLog?.action"></span>
+          <span x-show="selectedLog?.subject_label" class="font-mono font-semibold text-sky-300" x-text="selectedLog?.subject_label"></span>
+        </div>
+
+        <div class="rounded-xl bg-noc-bg border border-noc-border p-3.5 text-slate-200 leading-relaxed" x-text="selectedLog?.description"></div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="rounded-xl bg-noc-bg border border-noc-border p-3">
+            <p class="text-[10px] uppercase tracking-wider text-slate-500">Pelaku</p>
+            <p class="font-semibold text-white mt-1" x-text="selectedLog?.actor_name"></p>
+            <p class="font-mono text-[11px] text-slate-400" x-text="(selectedLog?.actor_username ? '@' + selectedLog.actor_username : '-') + (selectedLog?.actor_role ? ' (' + selectedLog.actor_role + ')' : '')"></p>
+          </div>
+          <div class="rounded-xl bg-noc-bg border border-noc-border p-3">
+            <p class="text-[10px] uppercase tracking-wider text-slate-500">Alamat IP &amp; Client</p>
+            <p class="font-mono text-sky-300 mt-1" x-text="selectedLog?.ip_address || '-'"></p>
+            <p class="text-[11px] text-slate-400 truncate mt-0.5" :title="selectedLog?.user_agent" x-text="selectedLog?.user_agent || '-'"></p>
+          </div>
+        </div>
+
+        <div x-show="selectedLog?.properties" class="space-y-1.5">
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Metadata / Perubahan Data</p>
+          <pre class="rounded-xl bg-noc-bg border border-noc-border p-3.5 font-mono text-[11px] text-emerald-300 overflow-x-auto"
+               x-text="selectedLog?.properties ? JSON.stringify(selectedLog.properties, null, 2) : ''"></pre>
+        </div>
+      </div>
+
+      <div class="px-6 py-3.5 bg-noc-bg/90 border-t border-noc-border flex justify-end shrink-0">
+        <button @click="selectedLog = null"
+                class="px-4 py-2 rounded-xl bg-noc-card hover:bg-slate-800 border border-noc-border text-xs font-medium text-slate-200">
+          Tutup
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: BERSIHKAN LOG AKTIVITAS (ADMIN ONLY)                           -->
+  <!-- ===================================================================== -->
+  <div x-show="purgeLogsModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div @click="purgeLogsModalOpen = false" class="fixed inset-0 bg-black/75 backdrop-blur-sm"></div>
+    <div class="relative w-full max-w-md rounded-2xl bg-noc-card border border-rose-500/30 shadow-2xl p-6 space-y-4 z-10">
+      <h3 class="text-base font-bold text-white">Bersihkan Log Aktivitas</h3>
+      <p class="text-xs text-slate-300 leading-relaxed">
+        Pilih rentang retensi log yang ingin dihapus dari database MySQL. Disarankan melakukan <span class="text-emerald-400 font-medium">Export CSV</span> terlebih dahulu sebagai arsip audit.
+      </p>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1.5">Rentang Penghapusan</label>
+        <select x-model.number="purgeDays"
+                class="w-full px-3.5 py-2.5 rounded-xl bg-noc-bg border border-noc-border text-sm text-white focus:outline-none focus:border-rose-500">
+          <option value="90">Hapus log lebih lama dari 90 hari</option>
+          <option value="30">Hapus log lebih lama dari 30 hari</option>
+          <option value="7">Hapus log lebih lama dari 7 hari</option>
+          <option value="0">Hapus seluruh log aktivitas</option>
+        </select>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button @click="purgeLogsModalOpen = false"
+                class="px-4 py-2 rounded-xl bg-noc-bg border border-noc-border text-xs font-medium text-slate-300 hover:text-white">
+          Batal
+        </button>
+        <button @click="purgeActivityLogs()" :disabled="saving"
+                class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-semibold text-xs">
+          Jalankan Pembersihan
+        </button>
+      </div>
+    </div>
+  </div>

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Support\ActivityLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -39,24 +40,76 @@ class AuthController extends Controller
             ->first();
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {
+            ActivityLogger::record(
+                module: 'auth',
+                action: 'login_failed',
+                description: "Percobaan login gagal untuk identitas '{$loginValue}' (kredensial tidak sesuai).",
+                subjectType: 'User',
+                subjectId: $user?->id,
+                subjectLabel: $loginValue,
+                severity: 'warning',
+                properties: ['reason' => 'invalid_credentials', 'login_input' => $loginValue],
+                actor: $user,
+                request: $request,
+            );
+
             return back()
                 ->withInput($request->only('login', 'remember'))
                 ->withErrors(['login' => 'Username/email atau password tidak sesuai.']);
         }
 
         if (! $user->is_active) {
+            ActivityLogger::record(
+                module: 'auth',
+                action: 'login_blocked',
+                description: "Login ditolak untuk @{$user->username}: akun sedang dinonaktifkan.",
+                subjectType: 'User',
+                subjectId: $user->id,
+                subjectLabel: "@{$user->username}",
+                severity: 'warning',
+                properties: ['reason' => 'inactive'],
+                actor: $user,
+                request: $request,
+            );
+
             return back()
                 ->withInput($request->only('login', 'remember'))
                 ->withErrors(['login' => 'Akun Anda sedang dinonaktifkan oleh Administrator.']);
         }
 
         if ($user->isExpired()) {
+            ActivityLogger::record(
+                module: 'auth',
+                action: 'login_blocked',
+                description: "Login ditolak untuk @{$user->username}: masa berlaku akun telah habis.",
+                subjectType: 'User',
+                subjectId: $user->id,
+                subjectLabel: "@{$user->username}",
+                severity: 'warning',
+                properties: ['reason' => 'expired'],
+                actor: $user,
+                request: $request,
+            );
+
             return back()
                 ->withInput($request->only('login', 'remember'))
                 ->withErrors(['login' => 'Masa berlaku akun Anda telah berakhir. Hubungi Administrator.']);
         }
 
         if (! $user->isIpAllowed($request->ip())) {
+            ActivityLogger::record(
+                module: 'auth',
+                action: 'login_blocked',
+                description: "Login ditolak untuk @{$user->username}: IP {$request->ip()} tidak ada di whitelist.",
+                subjectType: 'User',
+                subjectId: $user->id,
+                subjectLabel: "@{$user->username}",
+                severity: 'danger',
+                properties: ['reason' => 'ip_not_allowed', 'allowed_ips' => $user->allowed_ips],
+                actor: $user,
+                request: $request,
+            );
+
             return back()
                 ->withInput($request->only('login', 'remember'))
                 ->withErrors(['login' => "Akses ditolak: IP Anda ({$request->ip()}) tidak diizinkan untuk akun ini."]);
@@ -67,11 +120,38 @@ class AuthController extends Controller
 
         $user->forceFill(['last_login_at' => now()])->save();
 
+        ActivityLogger::record(
+            module: 'auth',
+            action: 'login',
+            description: "{$user->name} (@{$user->username}) berhasil masuk ke dashboard.",
+            subjectType: 'User',
+            subjectId: $user->id,
+            subjectLabel: "@{$user->username}",
+            severity: 'success',
+            actor: $user,
+            request: $request,
+        );
+
         return redirect()->intended(route('dashboard'));
     }
 
     public function logout(Request $request): RedirectResponse
     {
+        $user = $request->user();
+        if ($user) {
+            ActivityLogger::record(
+                module: 'auth',
+                action: 'logout',
+                description: "{$user->name} (@{$user->username}) keluar dari sesi dashboard.",
+                subjectType: 'User',
+                subjectId: $user->id,
+                subjectLabel: "@{$user->username}",
+                severity: 'info',
+                actor: $user,
+                request: $request,
+            );
+        }
+
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
@@ -104,6 +184,18 @@ class AuthController extends Controller
             'password' => $validated['password'],
             'must_change_password' => false,
         ]);
+
+        ActivityLogger::record(
+            module: 'auth',
+            action: 'password_changed',
+            description: "{$user->name} (@{$user->username}) memperbarui password akun sendiri.",
+            subjectType: 'User',
+            subjectId: $user->id,
+            subjectLabel: "@{$user->username}",
+            severity: 'info',
+            actor: $user,
+            request: $request,
+        );
 
         return response()->json([
             'message' => 'Password berhasil diperbarui.',

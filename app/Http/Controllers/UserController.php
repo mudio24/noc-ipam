@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Subnet;
 use App\Models\User;
+use App\Support\ActivityLogger;
 use App\Support\IpMatcher;
 use App\Support\PermissionRegistry;
 use Illuminate\Http\JsonResponse;
@@ -55,6 +56,22 @@ class UserController extends Controller
         ]);
 
         $user->load('permissionTemplate:id,name');
+
+        ActivityLogger::record(
+            module: 'user',
+            action: 'created',
+            description: "Membuat akun user baru {$user->name} (@{$user->username}) dengan role {$user->role}.",
+            subjectType: 'User',
+            subjectId: $user->id,
+            subjectLabel: "@{$user->username}",
+            severity: 'success',
+            properties: [
+                'role' => $user->role,
+                'permissions_count' => count($user->resolvedPermissions()),
+                'restricted_scope' => $user->hasRestrictedScope(),
+            ],
+            request: $request,
+        );
 
         return response()->json([
             'message' => "User {$user->username} berhasil dibuat.",
@@ -110,6 +127,24 @@ class UserController extends Controller
 
         $sessionCount = (int) DB::table('sessions')->where('user_id', $user->id)->count();
 
+        ActivityLogger::record(
+            module: 'user',
+            action: 'updated',
+            description: "Memperbarui akun {$user->name} (@{$user->username}) — role {$user->role}, status ".($user->is_active ? 'Aktif' : 'Nonaktif').'.',
+            subjectType: 'User',
+            subjectId: $user->id,
+            subjectLabel: "@{$user->username}",
+            severity: 'info',
+            properties: [
+                'role' => $user->role,
+                'is_active' => $user->is_active,
+                'password_changed' => ! empty($validated['password']),
+                'permissions_count' => count($user->resolvedPermissions()),
+                'restricted_scope' => $user->hasRestrictedScope(),
+            ],
+            request: $request,
+        );
+
         return response()->json([
             'message' => "User {$user->username} berhasil diperbarui.",
             'user' => $this->serializeUser($user, $sessionCount),
@@ -127,8 +162,21 @@ class UserController extends Controller
         }
 
         $username = $user->username;
+        $userName = $user->name;
+        $userId = $user->id;
         DB::table('sessions')->where('user_id', $user->id)->delete();
         $user->delete();
+
+        ActivityLogger::record(
+            module: 'user',
+            action: 'deleted',
+            description: "Menghapus akun user {$userName} (@{$username}).",
+            subjectType: 'User',
+            subjectId: $userId,
+            subjectLabel: "@{$username}",
+            severity: 'danger',
+            request: $request,
+        );
 
         return response()->json([
             'message' => "User {$username} telah dihapus.",
@@ -142,6 +190,18 @@ class UserController extends Controller
         }
 
         $deleted = DB::table('sessions')->where('user_id', $user->id)->delete();
+
+        ActivityLogger::record(
+            module: 'user',
+            action: 'sessions_revoked',
+            description: "Memutus sesi aktif user @{$user->username} ({$deleted} sesi dihentikan).",
+            subjectType: 'User',
+            subjectId: $user->id,
+            subjectLabel: "@{$user->username}",
+            severity: 'warning',
+            properties: ['revoked_sessions' => $deleted],
+            request: $request,
+        );
 
         return response()->json([
             'message' => $deleted > 0

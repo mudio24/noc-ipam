@@ -139,6 +139,24 @@ export default function ipamApp(initialData) {
             access_scopes: emptyScope(),
         },
 
+        // Activity Logs State
+        activityLogs: [],
+        activityLogsLoaded: false,
+        activityLogsLoading: false,
+        activityLogMeta: { current_page: 1, last_page: 1, per_page: 25, total: 0, from: 0, to: 0 },
+        activityLogStats: { total: 0, today: 0, warnings: 0, auth_events: 0 },
+        logFilters: {
+            search: '',
+            module: 'ALL',
+            severity: 'ALL',
+            date_from: '',
+            date_to: '',
+            page: 1,
+        },
+        selectedLog: null,
+        purgeLogsModalOpen: false,
+        purgeDays: 30,
+
         // Change Own Password Modal
         passwordModalOpen: false,
         passwordFormError: '',
@@ -199,6 +217,10 @@ export default function ipamApp(initialData) {
                 this.notify('Anda tidak memiliki izin mengakses Subnet Calculator.', 'warning');
                 return;
             }
+            if (tab === 'logs' && !this.can('logs.view')) {
+                this.notify('Anda tidak memiliki izin mengakses Log Aktivitas.', 'warning');
+                return;
+            }
             if (tab === 'users' && !this.authUser?.is_admin) {
                 this.notify('Hanya Admin yang dapat mengakses Kelola User.', 'warning');
                 return;
@@ -210,6 +232,9 @@ export default function ipamApp(initialData) {
                 if (!this.usersLoaded) this.loadUsers();
                 if (!this.templatesLoaded) this.loadTemplates();
             }
+            if (tab === 'logs') {
+                this.loadActivityLogs(1);
+            }
         },
 
         get activePageMeta() {
@@ -218,6 +243,11 @@ export default function ipamApp(initialData) {
                     return {
                         title: 'Subnet Calculator & VLSM',
                         subtitle: 'Hitung blok IPv4, wildcard mask, dan pecah segmen VLSM secara instan',
+                    };
+                case 'logs':
+                    return {
+                        title: 'Log Aktivitas & Audit Trail',
+                        subtitle: 'Riwayat lengkap login, perubahan subnet/IP host, impor data, dan pengelolaan user',
                     };
                 case 'users':
                     return {
@@ -1239,6 +1269,134 @@ export default function ipamApp(initialData) {
                 this.notify(err.message, 'error');
             } finally {
                 this.saving = false;
+            }
+        },
+
+        // =====================================================================
+        // ACTIVITY LOGS & AUDIT TRAIL
+        // =====================================================================
+        get hasActiveLogFilters() {
+            return (
+                this.logFilters.search.trim().length > 0 ||
+                this.logFilters.module !== 'ALL' ||
+                this.logFilters.severity !== 'ALL' ||
+                this.logFilters.date_from !== '' ||
+                this.logFilters.date_to !== ''
+            );
+        },
+
+        buildLogQueryParams(page = null) {
+            const params = new URLSearchParams();
+            if (this.logFilters.search.trim()) params.set('search', this.logFilters.search.trim());
+            if (this.logFilters.module !== 'ALL') params.set('module', this.logFilters.module);
+            if (this.logFilters.severity !== 'ALL') params.set('severity', this.logFilters.severity);
+            if (this.logFilters.date_from) params.set('date_from', this.logFilters.date_from);
+            if (this.logFilters.date_to) params.set('date_to', this.logFilters.date_to);
+            if (page !== null) params.set('page', String(page));
+            return params.toString();
+        },
+
+        async loadActivityLogs(page = 1) {
+            if (!this.can('logs.view')) return;
+            this.logFilters.page = page;
+            this.activityLogsLoading = true;
+            try {
+                const qs = this.buildLogQueryParams(page);
+                const data = await apiRequest(`/api/activity-logs?${qs}`, 'GET');
+                this.activityLogs = data.logs || [];
+                this.activityLogMeta = data.meta || this.activityLogMeta;
+                this.activityLogStats = data.stats || this.activityLogStats;
+                this.activityLogsLoaded = true;
+            } catch (err) {
+                this.notify(err.message, 'error');
+            } finally {
+                this.activityLogsLoading = false;
+            }
+        },
+
+        resetLogFilters() {
+            this.logFilters = {
+                search: '',
+                module: 'ALL',
+                severity: 'ALL',
+                date_from: '',
+                date_to: '',
+                page: 1,
+            };
+            this.loadActivityLogs(1);
+        },
+
+        exportActivityLogsCsv() {
+            if (!this.can('logs.view')) return;
+            const qs = this.buildLogQueryParams(null);
+            window.location.href = `/api/activity-logs/export-csv${qs ? `?${qs}` : ''}`;
+        },
+
+        async purgeActivityLogs() {
+            if (!this.authUser?.is_admin || this.saving) return;
+            this.saving = true;
+            try {
+                const data = await apiRequest('/api/activity-logs/purge', 'DELETE', {
+                    days: Number(this.purgeDays),
+                });
+                this.purgeLogsModalOpen = false;
+                this.notify(data.message || 'Log aktivitas berhasil dibersihkan.', 'warning');
+                await this.loadActivityLogs(1);
+            } catch (err) {
+                this.notify(err.message, 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        logModuleLabel(module) {
+            switch (module) {
+                case 'auth':
+                    return 'Auth';
+                case 'subnet':
+                    return 'Subnet';
+                case 'host':
+                    return 'IP Host';
+                case 'data':
+                    return 'Data';
+                case 'user':
+                    return 'User';
+                case 'template':
+                    return 'Template';
+                default:
+                    return module || '-';
+            }
+        },
+
+        logModuleBadgeClass(module) {
+            switch (module) {
+                case 'auth':
+                    return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+                case 'subnet':
+                    return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
+                case 'host':
+                    return 'bg-teal-500/15 text-teal-300 border-teal-500/30';
+                case 'data':
+                    return 'bg-purple-500/15 text-purple-300 border-purple-500/30';
+                case 'user':
+                    return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+                case 'template':
+                    return 'bg-pink-500/15 text-pink-300 border-pink-500/30';
+                default:
+                    return 'bg-slate-700/40 text-slate-300 border-slate-600/40';
+            }
+        },
+
+        logSeverityBadgeClass(severity) {
+            switch (severity) {
+                case 'success':
+                    return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+                case 'warning':
+                    return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+                case 'danger':
+                    return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+                default:
+                    return 'bg-slate-700/50 text-slate-300 border-slate-600/50';
             }
         },
 

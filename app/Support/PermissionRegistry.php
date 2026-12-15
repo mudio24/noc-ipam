@@ -44,6 +44,7 @@ class PermissionRegistry
                     ['key' => 'data.export', 'label' => 'Export Backup JSON & Laporan CSV', 'short' => 'Export Data'],
                     ['key' => 'data.import', 'label' => 'Import Backup JSON (Timpa Topologi)', 'short' => 'Import JSON'],
                     ['key' => 'data.reset_default', 'label' => 'Reset Data ke Topologi Awal ISP', 'short' => 'Reset Default'],
+                    ['key' => 'logs.view', 'label' => 'Lihat Halaman Log Aktivitas & Audit Trail', 'short' => 'Log Aktivitas'],
                 ],
             ],
         ];
@@ -186,12 +187,13 @@ class PermissionRegistry
             [
                 'name' => 'Auditor Read-Only',
                 'slug' => 'auditor-read-only',
-                'description' => 'Hanya melihat inventaris IPAM, menggunakan Subnet Calculator, dan export laporan.',
+                'description' => 'Hanya melihat inventaris IPAM, menggunakan Subnet Calculator, export laporan, dan melihat log aktivitas.',
                 'permissions' => [
                     'subnets.view',
                     'hosts.view',
                     'calculator.use',
                     'data.export',
+                    'logs.view',
                 ],
                 'access_scopes' => null,
                 'is_system' => true,

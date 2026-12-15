@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\IpamController;
 use App\Http\Controllers\PermissionTemplateController;
@@ -31,7 +32,12 @@ Route::middleware(['auth', 'active'])->group(function (): void {
         Route::delete('/hosts/{host}', [IpamController::class, 'destroyHost']);
         Route::patch('/hosts/{host}/cycle-status', [IpamController::class, 'cycleHostStatus']);
 
+        Route::get('/activity-logs', [ActivityLogController::class, 'index']);
+        Route::get('/activity-logs/export-csv', [ActivityLogController::class, 'exportCsv']);
+
         Route::middleware('admin')->group(function (): void {
+            Route::delete('/activity-logs/purge', [ActivityLogController::class, 'purge']);
+
             Route::get('/users', [UserController::class, 'index']);
             Route::post('/users', [UserController::class, 'store']);
             Route::put('/users/{user}', [UserController::class, 'update']);

@@ -93,6 +93,16 @@
           </span>
           <span class="text-[10px] font-mono text-slate-500">VLSM</span>
         </button>
+
+        <button x-show="can('logs.view')" @click="switchTab('logs')"
+                class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition"
+                :class="activeTab === 'logs' ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30 shadow-sm' : 'text-slate-400 hover:text-white hover:bg-noc-panel/70 border border-transparent'">
+          <span class="flex items-center gap-3">
+            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            Log Aktivitas
+          </span>
+          <span class="text-[10px] font-mono text-slate-500">Audit</span>
+        </button>
       </div>
 
       <!-- Admin Section -->
@@ -262,6 +272,29 @@
             </div>
           </template>
 
+          <!-- Actions for Log Aktivitas Tab -->
+          <template x-if="activeTab === 'logs' && can('logs.view')">
+            <div class="flex items-center gap-2">
+              <button @click="loadActivityLogs(activityLogMeta.current_page || 1)" title="Muat Ulang Log"
+                      class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-noc-card hover:bg-noc-panel border border-noc-border text-xs font-medium text-slate-200 transition">
+                <svg class="w-4 h-4 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                <span class="hidden sm:inline">Refresh</span>
+              </button>
+
+              <button @click="exportActivityLogsCsv()"
+                      class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-noc-card hover:bg-noc-panel border border-noc-border text-xs font-medium text-slate-200 transition">
+                <svg class="w-4 h-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                <span class="hidden sm:inline">Export CSV</span>
+              </button>
+
+              <button x-show="authUser.is_admin" @click="purgeLogsModalOpen = true"
+                      class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-950/40 hover:bg-rose-900/50 border border-rose-500/30 text-xs font-medium text-rose-300 transition">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                <span class="hidden sm:inline">Bersihkan Log</span>
+              </button>
+            </div>
+          </template>
+
           <!-- Actions for Kelola User Tab -->
           <template x-if="activeTab === 'users' && authUser.is_admin">
             <div class="flex items-center gap-2">
@@ -285,6 +318,7 @@
     <main class="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-5 lg:px-6 py-5 space-y-5">
       @include('partials.ipam-tab')
       @include('partials.calculator-tab')
+      @include('partials.logs-tab')
       @if(auth()->user()?->isAdmin())
         @include('partials.users-tab')
       @endif
